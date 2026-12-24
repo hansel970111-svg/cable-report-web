@@ -753,10 +753,28 @@ main {
   font-weight: 600;
 }
 
+.report-batch-edit-error {
+  margin-block: 0;
+  overflow-wrap: anywhere;
+}
+
 .record-inline-length-editor {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.12rem;
   min-width: 0;
+  max-width: 100%;
+}
+
+.record-inline-length-error {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--destructive);
+  font-size: 0.68rem;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .record-length-input {

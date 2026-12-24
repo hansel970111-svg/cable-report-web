@@ -20,7 +20,7 @@ const CABLE_TYPES: readonly CableType[] = [
   'LC',
   'MPO',
 ];
-const SITE_INPUT_PATTERN = String.raw`[A-Za-z0-9: _./\-]+`;
+const SITE_INPUT_PATTERN = String.raw`[A-Za-z0-9: _.\/\-]+`;
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

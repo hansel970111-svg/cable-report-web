@@ -40,6 +40,7 @@ export type VirtualRecordTableProps = {
   tableRef?: Ref<VirtualRecordTableHandle>;
   onToggleSelect?(id: string): void;
   onToggleSelectAllVisible?(): void;
+  onDraftLengthChange?(): void;
   onUpdateRecordLength?(id: string, metres: number): void;
   onDelete(id: string): void;
 };
@@ -93,6 +94,7 @@ type VirtualRecordRowProps = {
   selectable: boolean;
   highlighted: boolean;
   onToggleSelect?(id: string): void;
+  onDraftLengthChange?(): void;
   onUpdateRecordLength?(id: string, metres: number): void;
   onDelete(id: string): void;
 };
@@ -112,6 +114,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   selectable,
   highlighted,
   onToggleSelect,
+  onDraftLengthChange,
   onUpdateRecordLength,
   onDelete,
 }: VirtualRecordRowProps) {
@@ -145,10 +148,13 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   const [inlineLengthEditing, setInlineLengthEditing] = useState(false);
   const [inlineLengthText, setInlineLengthText] = useState('');
   const [inlineLengthError, setInlineLengthError] = useState<string | null>(null);
+  const inlineInitialLengthRef = useRef('');
+  const inlineCancellingRef = useRef(false);
 
   const inputId = `cable-label-${record.id}`;
   const errorId = `${inputId}-error`;
   const lengthInputId = `cable-length-${record.id}`;
+  const inlineLengthErrorId = `${lengthInputId}-error`;
 
   const labelValidationMessage = !editing || pendingDelete
     ? null
@@ -177,13 +183,26 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
 
   const beginInlineLengthEdit = () => {
     if (!onUpdateRecordLength || editing || pendingDelete) return;
-    setInlineLengthText(record.lengthIssue ? '' : record.length.toFixed(1));
+    const initial = record.lengthIssue ? '' : record.length.toFixed(1);
+    inlineInitialLengthRef.current = initial;
+    inlineCancellingRef.current = false;
+    setInlineLengthText(initial);
     setInlineLengthError(null);
     setInlineLengthEditing(true);
   };
 
-  const commitInlineLengthEdit = () => {
+  const commitInlineLengthEdit = (trigger: 'enter' | 'blur') => {
+    if (inlineCancellingRef.current) {
+      inlineCancellingRef.current = false;
+      return;
+    }
     if (!onUpdateRecordLength) {
+      setInlineLengthEditing(false);
+      return;
+    }
+    const unmodified = inlineLengthText.trim() === inlineInitialLengthRef.current.trim();
+    if (unmodified && (trigger === 'blur' || !record.lengthIssue)) {
+      setInlineLengthError(null);
       setInlineLengthEditing(false);
       return;
     }
@@ -198,6 +217,8 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   };
 
   const cancelInlineLengthEdit = () => {
+    inlineCancellingRef.current = true;
+    setInlineLengthText(inlineInitialLengthRef.current);
     setInlineLengthError(null);
     setInlineLengthEditing(false);
   };
@@ -329,8 +350,12 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               value={draftLength}
               placeholder="m"
               aria-invalid={editingLengthValidationMessage !== null}
+              aria-describedby={editingLengthValidationMessage === null ? undefined : errorId}
               title={editingLengthValidationMessage ?? `${draftLength} m`}
-              onChange={event => draftStore.setLength(record.id, event.target.value)}
+              onChange={event => {
+                draftStore.setLength(record.id, event.target.value);
+                onDraftLengthChange?.();
+              }}
             />
           </>
         ) : inlineLengthEditing ? (
@@ -347,6 +372,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               value={inlineLengthText}
               placeholder="m"
               aria-invalid={inlineLengthError !== null}
+              aria-describedby={inlineLengthError === null ? undefined : inlineLengthErrorId}
               title={inlineLengthError ?? '按 Enter 确认，按 Esc 取消'}
               onChange={event => {
                 setInlineLengthText(event.target.value);
@@ -355,15 +381,25 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               onKeyDown={event => {
                 if (event.key === 'Enter') {
                   event.preventDefault();
-                  commitInlineLengthEdit();
+                  commitInlineLengthEdit('enter');
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
                   event.stopPropagation();
                   cancelInlineLengthEdit();
                 }
               }}
-              onBlur={commitInlineLengthEdit}
+              onBlur={() => commitInlineLengthEdit('blur')}
             />
+            {inlineLengthError !== null && (
+              <span
+                id={inlineLengthErrorId}
+                role="alert"
+                className="record-inline-length-error"
+                title={inlineLengthError}
+              >
+                {inlineLengthError}
+              </span>
+            )}
           </div>
         ) : onUpdateRecordLength && !pendingDelete ? (
           <button
@@ -448,6 +484,7 @@ export function VirtualRecordTable({
   tableRef,
   onToggleSelect,
   onToggleSelectAllVisible,
+  onDraftLengthChange,
   onUpdateRecordLength,
   onDelete,
 }: VirtualRecordTableProps) {
@@ -554,6 +591,7 @@ export function VirtualRecordTable({
                 selectable={selectable}
                 highlighted={highlightedRecordId === record.id}
                 onToggleSelect={onToggleSelect}
+                onDraftLengthChange={onDraftLengthChange}
                 onUpdateRecordLength={onUpdateRecordLength}
                 onDelete={onDelete}
               />

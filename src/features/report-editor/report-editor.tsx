@@ -93,6 +93,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const workflow = useReportWorkflow({ services });
   const draftStore = useMemo(() => createRecordDraftStore(), []);
   const [editing, setEditing] = useState(false);
+  const [batchEditError, setBatchEditError] = useState<string | null>(null);
   const [pendingDeletes, setPendingDeletes] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -245,8 +246,13 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const leaveEditing = useCallback(() => {
     draftStore.clear();
     setPendingDeletes(new Set());
+    setBatchEditError(null);
     setEditing(false);
   }, [draftStore]);
+
+  const clearBatchEditError = useCallback(() => {
+    setBatchEditError(previous => (previous === null ? null : null));
+  }, []);
 
   const resetPreviewControls = useCallback(() => {
     setFilterMode('all');
@@ -262,6 +268,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const cancelEditingForSelection = useCallback(() => {
     draftStore.clear();
     setPendingDeletes(new Set());
+    setBatchEditError(null);
     setEditing(false);
     resetPreviewControls();
   }, [draftStore, resetPreviewControls]);
@@ -362,15 +369,37 @@ export function ReportEditor({ services }: ReportEditorProps) {
     const labelSnapshot = draftStore.dirtyLabelSnapshot();
     const lengthSnapshot = draftStore.dirtyLengthSnapshot();
     const parsedLengths = new Map<string, number>();
+    const invalidLengths: Array<{ id: string; error: string }> = [];
     if (lengthSnapshot.size > 0) {
       lengthSnapshot.forEach((rawLength, id) => {
         if (pendingDeletes.has(id)) return;
         const parsed = parseEditableLength(rawLength);
         if ('metres' in parsed) {
           parsedLengths.set(id, parsed.metres);
+        } else {
+          invalidLengths.push({ id, error: parsed.error });
         }
       });
     }
+    if (invalidLengths.length > 0) {
+      const firstInvalid = invalidLengths[0];
+      setBatchEditError(
+        `仍有 ${invalidLengths.length} 条长度输入无效（${firstInvalid.error}），请修正后再保存，或取消编辑放弃更改。`,
+      );
+      setHighlightedRecordId(firstInvalid.id);
+      const visibleIndex = filteredView.filteredRecords.findIndex(
+        record => record.id === firstInvalid.id,
+      );
+      if (visibleIndex >= 0) {
+        tableRef.current?.scrollToIndex(visibleIndex);
+      } else {
+        pendingScrollIdRef.current = firstInvalid.id;
+        if (searchQuery.trim().length > 0) setSearchQuery('');
+        if (filterMode !== 'all') setFilterMode('all');
+      }
+      return;
+    }
+    setBatchEditError(null);
     workflow.applyCableLabels(
       labelSnapshot,
       pendingDeletes,
@@ -379,7 +408,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
     draftStore.clear();
     setPendingDeletes(new Set());
     setEditing(false);
-  }, [draftStore, pendingDeletes, workflow]);
+  }, [draftStore, filterMode, filteredView.filteredRecords, pendingDeletes, searchQuery, workflow]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -491,6 +520,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
               onBeginEditing={() => {
                 draftStore.clear();
                 setPendingDeletes(new Set());
+                setBatchEditError(null);
                 setEditing(true);
               }}
               onSaveEditing={handleSaveBatchEditing}
@@ -500,6 +530,11 @@ export function ReportEditor({ services }: ReportEditorProps) {
             />
           </CardHeader>
           <CardContent className="report-preview-content">
+            {editing && batchEditError !== null && (
+              <div role="alert" className="workflow-error report-batch-edit-error">
+                <p>{batchEditError}</p>
+              </div>
+            )}
             {records.length > 0 && (
               <>
                 <div
@@ -722,6 +757,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
                 highlightedRecordId={highlightedRecordId}
                 onToggleSelect={toggleSelectRecord}
                 onToggleSelectAllVisible={toggleSelectAllVisible}
+                onDraftLengthChange={clearBatchEditError}
                 onUpdateRecordLength={(id, metres) => workflow.updateRecordLength(id, metres, 'exact')}
                 onDelete={editing ? togglePendingDelete : workflow.deleteRecord}
               />

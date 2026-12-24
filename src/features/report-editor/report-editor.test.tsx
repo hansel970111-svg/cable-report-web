@@ -105,7 +105,12 @@ describe('ReportEditor import flow', () => {
     const siteInput = screen.getByLabelText('项目号 (Site)');
     expect(siteInput).toBeRequired();
     expect(siteInput).toHaveAttribute('maxlength', '32');
-    expect(siteInput).toHaveAttribute('pattern', String.raw`[A-Za-z0-9: _./\-]+`);
+    const sitePattern = String.raw`[A-Za-z0-9: _.\/\-]+`;
+    expect(siteInput).toHaveAttribute('pattern', sitePattern);
+    // Verify HTML5 pattern compiles cleanly under Chromium unicodeSets (v) mode.
+    const unicodeSetsRegex = new RegExp(`^(?:${sitePattern})$`, 'v');
+    expect(unicodeSetsRegex.test('DE46_M140/B2.1-01')).toBe(true);
+    expect(unicodeSetsRegex.test('DE46*1')).toBe(false);
     expect(siteInput).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
@@ -946,5 +951,36 @@ describe('Repairable drafts, bulk length editing, filtering, and anomaly navigat
     expect(screen.getByText('已将 1 条记录长度设为约 10.0 m（±3% 模拟浮动）。')).toBeVisible();
     expect(screen.getByRole('region', { name: '记录汇总' })).toHaveTextContent('异常条数 0');
     expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+  });
+
+  it('blocks leaving batch editing and alerts clearly when a modified length draft is invalid', async () => {
+    const user = userEvent.setup();
+    const services = makeServices({
+      importExcel: vi.fn(async () => importResult(2)),
+    });
+    const { container } = render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    const firstLengthInput = screen.getByLabelText('第 1 条长度 (m)');
+    await user.clear(firstLengthInput);
+    await user.type(firstLengthInput, 'abc');
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+
+    // Must stay in batch editing mode, keep draft intact, show visible alert, and highlight row
+    expect(screen.getByLabelText('第 1 条长度 (m)')).toHaveValue('abc');
+    expect(screen.getByText(/仍有 1 条长度输入无效/)).toBeVisible();
+    expect(container.querySelector('[data-highlighted-record="true"]'))
+      .toHaveAttribute('data-record-id', 'OOB:2:0');
+    expect(screen.getByRole('button', { name: '保存编辑' })).toBeVisible();
+
+    // Fixing the length allows saving cleanly and exits editing mode
+    await user.clear(firstLengthInput);
+    await user.type(firstLengthInput, '15.5');
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+    expect(screen.queryByRole('button', { name: '保存编辑' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toHaveTextContent('15.5 m');
   });
 });

@@ -62,6 +62,36 @@ describe('workbook identity and scope', () => {
     expect(result.metadata.lengthWarnings?.[0]).toContain('Cross!E6');
   });
 
+  it('synchronizes sheet integrity counts when all ODF segments fall back to repairable drafts', () => {
+    const input = book([
+      ['Cross-A', [[...header, '线号', '线长'], ['LC', 'A1', '', 'A2', '']]],
+      ['Cross-B', [[...header, '线号', '线长'], ['LC', 'B1', '', 'B2', '']]],
+    ], 'xlsx');
+    const result = importExcel({ ...input, includeIntegrity: true }, 'LC');
+
+    expect(result.rows).toHaveLength(4);
+    expect(result.rows.every(row => row.length === null && row.lengthIssue?.code === 'LENGTH_MISSING')).toBe(true);
+    expect(result.metadata.repairableLengthCount).toBe(4);
+    expect(result.metadata.integrity?.sheets).toEqual([
+      expect.objectContaining({
+        sheetName: 'Cross-A',
+        recognized: 1,
+        expanded: 2,
+        imported: 2,
+        skipped: 0,
+        needsRepair: 2,
+      }),
+      expect.objectContaining({
+        sheetName: 'Cross-B',
+        recognized: 1,
+        expanded: 2,
+        imported: 2,
+        skipped: 0,
+        needsRepair: 2,
+      }),
+    ]);
+  });
+
   it('expands across sheets once in workbook order with a shared record cap', () => {
     const input = book([
       ['Vertical Cabling Blank', [riser]],

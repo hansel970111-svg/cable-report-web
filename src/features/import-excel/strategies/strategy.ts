@@ -428,6 +428,18 @@ export function collectMatchingRows(
 
   if (blocking) throw blocking;
   if (!rows.length && repairableOdfFallback.length) {
+    if (context.integrity?.sheets) {
+      const checksBySheet = new Map(
+        context.integrity.sheets.map(sheetCheck => [sheetCheck.sheetName, sheetCheck]),
+      );
+      for (const fallbackRow of repairableOdfFallback) {
+        const sheetCheck = checksBySheet.get(fallbackRow.source.sheetName);
+        if (!sheetCheck) continue;
+        if (sheetCheck.skipped > 0) sheetCheck.skipped -= 1;
+        sheetCheck.needsRepair = (sheetCheck.needsRepair ?? 0) + 1;
+        sheetCheck.imported += 1;
+      }
+    }
     if (options.sortByCableNumber) repairableOdfFallback.sort(compareCableNumbers);
     return {
       rows: repairableOdfFallback,

@@ -160,4 +160,53 @@ describe('VirtualRecordTable', () => {
 
     expect(onUpdateRecordLength).toHaveBeenCalledWith('record-1', 7.5);
   });
+
+  it('shows a visible alert for invalid inline length, exits cleanly on unmodified blur, and cancels on Esc', async () => {
+    const user = userEvent.setup();
+    const onUpdateRecordLength = vi.fn();
+    const records: CableRecord[] = [{
+      ...makeRecord(0),
+      length: 0,
+      lengthIssue: {
+        code: 'LENGTH_MISSING',
+        location: 'OOB!C2',
+        message: 'OOB!C2 缺少长度，请填写有效长度。',
+      },
+    }];
+    const { container } = render(
+      <VirtualRecordTable
+        records={records}
+        cableType="Cat 5e"
+        draftStore={createRecordDraftStore(records)}
+        editing={false}
+        onUpdateRecordLength={onUpdateRecordLength}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    // Unmodified blur on a missing-length row exits cleanly without getting stuck
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条长度' }));
+    const initialInput = screen.getByLabelText('编辑第 1 条长度 (m)');
+    initialInput.blur();
+    await user.tab();
+    expect(screen.queryByLabelText('编辑第 1 条长度 (m)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toBeVisible();
+
+    // Invalid input renders a visible role="alert" error and Escape restores cleanly
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条长度' }));
+    const lengthInput = screen.getByLabelText('编辑第 1 条长度 (m)');
+    await user.type(lengthInput, 'abc{Enter}');
+    expect(lengthInput).toHaveAttribute('aria-invalid', 'true');
+    const alert = screen.getByRole('alert');
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent('长度格式无效');
+    expect(onUpdateRecordLength).not.toHaveBeenCalled();
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByLabelText('编辑第 1 条长度 (m)')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toHaveTextContent('缺长度');
+    expect(onUpdateRecordLength).not.toHaveBeenCalled();
+  });
 });
