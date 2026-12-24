@@ -383,6 +383,169 @@ describe('ReportEditor keyboard and environment behavior', () => {
 
     expect(screen.getByText('10-07-2026 09:00:00 AM')).toBeInTheDocument();
   });
+
+  it('supports seconds input, smooth minute/second typing without clamp jumps, and full datetime paste', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [value, setValue] = useState('10-07-2026 09:15:00 AM');
+      return (
+        <>
+          <DateTimePicker value={value} onChange={setValue} />
+          <output data-testid="dt-out">{value}</output>
+        </>
+      );
+    }
+    render(<Harness />);
+
+    const minuteInput = screen.getByLabelText('分钟');
+    const secondInput = screen.getByLabelText('秒');
+
+    // Backspace from "15" leaves "1" (does not immediately snap back to "00")
+    await user.click(minuteInput);
+    await user.keyboard('{Backspace}');
+    expect(minuteInput).toHaveValue('1');
+    // Typing second digit "4" -> "14" commits immediately
+    await user.keyboard('4');
+    expect(screen.getByTestId('dt-out')).toHaveTextContent('10-07-2026 09:14:00 AM');
+
+    // Single digit "5" on seconds + blur pads cleanly to "05"
+    await user.clear(secondInput);
+    await user.type(secondInput, '5');
+    expect(secondInput).toHaveValue('5');
+    fireEvent.blur(secondInput);
+    expect(screen.getByTestId('dt-out')).toHaveTextContent('10-07-2026 09:14:05 AM');
+
+    // Compact paste of full datetime with seconds
+    fireEvent.paste(secondInput, {
+      clipboardData: { getData: () => '31-03-2026 01:56:38 PM' },
+    });
+    expect(screen.getByTestId('dt-out')).toHaveTextContent('31-03-2026 01:56:38 PM');
+    expect(minuteInput).toHaveValue('56');
+    expect(secondInput).toHaveValue('38');
+  });
+
+  it('retains the selected Excel file in the file input and displays filename and size (#12)', async () => {
+    const user = userEvent.setup();
+    render(<ReportEditor services={makeServices()} />);
+
+    const fileInput = screen.getByLabelText('Excel 布线表') as HTMLInputElement;
+    const file = excelFile('DE46-M140-cables.xlsx');
+    await user.upload(fileInput, file);
+
+    // Input element must NOT be remounted — files[0] stays intact
+    expect(screen.getByLabelText('Excel 布线表')).toBe(fileInput);
+    expect(fileInput.files?.[0]?.name).toBe('DE46-M140-cables.xlsx');
+    expect(screen.getByText(/已选择：DE46-M140-cables\.xlsx/)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '清除 Excel 文件' }));
+    expect(fileInput.value).toBe('');
+    expect(screen.queryByText(/已选择：DE46-M140-cables\.xlsx/)).not.toBeInTheDocument();
+  });
+
+  it('stages deletes during batch edit, allows undo and cancel/Esc restore, and commits on save (#11)', async () => {
+    const user = userEvent.setup();
+    const services = makeServices({ importExcel: vi.fn(async () => importResult(2)) });
+    render(<ReportEditor services={services} />);
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    await user.click(screen.getByRole('button', { name: '删除线缆 #1' }));
+
+    // Row 1 is visually staged as pending delete, not yet removed
+    expect(screen.getByText('待删除')).toBeVisible();
+    expect(screen.getByRole('button', { name: '撤销删除线缆 #1' })).toBeVisible();
+
+    // Pressing Escape restores staged deletion completely
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('待删除')).not.toBeInTheDocument();
+    expect(screen.getByText('#1')).toBeVisible();
+    expect(screen.getByText('#2')).toBeVisible();
+
+    // Stage delete again, undo works, stage again and save commits deletion
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    await user.click(screen.getByRole('button', { name: '删除线缆 #1' }));
+    await user.click(screen.getByRole('button', { name: '撤销删除线缆 #1' }));
+    expect(screen.queryByText('待删除')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '删除线缆 #1' }));
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+
+    expect(screen.queryByText('#1')).not.toBeInTheDocument();
+    expect(screen.getByText('#2')).toBeVisible();
+  });
+
+  it('preserves imported times on starting time change and supports explicit full resequence (#8)', async () => {
+    const user = userEvent.setup();
+    const mixed: ImportExcelResult = {
+      rows: [
+        {
+          cableNumber: '1',
+          cableTypeText: '红',
+          length: 20,
+          dateTime: '08-07-2026 02:15:30 PM',
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 2, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+        {
+          cableNumber: '2',
+          cableTypeText: '红',
+          length: 20,
+          dateTime: null,
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+      ],
+      metadata: { sheetNames: ['OOB'], detectedColumns: {}, rule: 'cat5e-oob' },
+    };
+    render(<ReportEditor services={makeServices({ importExcel: vi.fn(async () => mixed) })} />);
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    expect(screen.getByText('08-07-2026 02:15:30 PM')).toBeVisible();
+    expect(screen.getByText(/当前有 1 条记录保留源表有效导入时间/)).toBeVisible();
+
+    const secondInput = screen.getByLabelText('秒');
+    fireEvent.paste(secondInput, {
+      clipboardData: { getData: () => '10-07-2026 10:30:15 AM' },
+    });
+
+    // Imported time stays untouched; generated row re-sequences to new starting time
+    expect(screen.getByText('08-07-2026 02:15:30 PM')).toBeVisible();
+    expect(screen.getByText('10-07-2026 10:30:15 AM')).toBeVisible();
+
+    // Explicit button re-sequences ALL records
+    await user.click(screen.getByRole('button', { name: '用起始时间重排全部记录' }));
+    expect(screen.queryByText('08-07-2026 02:15:30 PM')).not.toBeInTheDocument();
+    expect(screen.getByText('10-07-2026 10:30:15 AM')).toBeVisible();
+  });
+
+  it('explicitly annotates MPO PDF output semantics (- and 0 m) in the preview (#10)', async () => {
+    const user = userEvent.setup();
+    const mpoResult: ImportExcelResult = {
+      rows: [{
+        cableNumber: 'M01',
+        cableTypeText: 'MPO',
+        length: 25,
+        dateTime: '10-07-2026 09:00:00 AM',
+        sourceLabel: null,
+        bandwidth: '200G',
+        source: { sheetName: 'MPO', rowNumber: 2, expansionIndex: 0, rule: 'mpo' },
+      }],
+      metadata: { sheetNames: ['MPO'], detectedColumns: {}, rule: 'mpo' },
+    };
+    render(<ReportEditor services={makeServices({ importExcel: vi.fn(async () => mpoResult) })} />);
+    await user.selectOptions(screen.getByLabelText('线缆类型'), 'MPO');
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    expect(screen.getByText(/MPO 模板按规范在 PDF 中将单条长度、余量输出为 -，汇总总长输出为 0 m/)).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '长度 (PDF -)' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '余量 (PDF -)' })).toBeVisible();
+    expect(screen.getAllByText('PDF: -')).toHaveLength(2);
+  });
 });
 
 describe('browserReportServices', () => {

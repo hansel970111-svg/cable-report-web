@@ -5,6 +5,7 @@ import {
   isYellowCat5eType,
   type VerticalLabelFormat,
 } from './cable-rules';
+import { isValidReportDateTime } from './date-time';
 import type { CableImportRow, CableRecord, CableType } from './model';
 import type { RandomSource } from './random-source';
 import { generateWorkingTimes } from './time-sequence';
@@ -55,6 +56,10 @@ export function mapImportedRows(
       ? cableNumberFromCableLabel(cableLabel, options.cableType)
       : normalizeCableNumber(row.cableNumber, options.cableType);
 
+    const importedDateTime = row.dateTime?.trim() ?? '';
+    const hasValidImportedTime = importedDateTime.length > 0
+      && isValidReportDateTime(importedDateTime);
+
     return {
       id: options.idFactory(row, index),
       cableLabel,
@@ -65,7 +70,8 @@ export function mapImportedRows(
         : 'PASS',
       length,
       nextMargin,
-      dateTime: row.dateTime?.trim() || generatedTimes[index],
+      dateTime: importedDateTime || generatedTimes[index],
+      timeSource: hasValidImportedTime ? 'imported' : 'generated',
     };
   });
 }

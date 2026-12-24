@@ -76,10 +76,17 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const workflow = useReportWorkflow({ services });
   const draftStore = useMemo(() => createRecordDraftStore(), []);
   const [editing, setEditing] = useState(false);
+  const [pendingDeletes, setPendingDeletes] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const shellRef = useRef<HTMLDivElement>(null);
   const { state } = workflow;
   const draft = visibleDraft(state, workflow.model.recoverableDraft);
   const records = draft?.records ?? NO_RECORDS;
+  const importedTimeCount = useMemo(
+    () => records.filter(record => record.timeSource === 'imported').length,
+    [records],
+  );
   const importFailed = state.status === 'error' && state.phase === 'import';
   const integrity = importFailed
     ? state.integrity
@@ -106,13 +113,27 @@ export function ReportEditor({ services }: ReportEditorProps) {
 
   const leaveEditing = useCallback(() => {
     draftStore.reset(records);
+    setPendingDeletes(new Set());
     setEditing(false);
   }, [draftStore, records]);
 
   const cancelEditingForSelection = useCallback(() => {
     draftStore.clear();
+    setPendingDeletes(new Set());
     setEditing(false);
   }, [draftStore]);
+
+  const togglePendingDelete = useCallback((id: string) => {
+    setPendingDeletes(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -157,6 +178,8 @@ export function ReportEditor({ services }: ReportEditorProps) {
         startingDateTime={workflow.selection.startingDateTime}
         importing={workflow.state.status === 'importing'}
         operationInProgress={operationInProgress}
+        hasDraftRecords={records.length > 0}
+        importedTimeCount={importedTimeCount}
         onFileChange={file => {
           cancelEditingForSelection();
           workflow.selectFile(file);
@@ -167,6 +190,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
         }}
         onSiteChange={workflow.changeSite}
         onStartingDateTimeChange={workflow.changeStartingDateTime}
+        onResequenceAllDateTimes={workflow.resequenceAllDateTimes}
         onImport={async () => {
           cancelEditingForSelection();
           await workflow.importSelected();
@@ -199,7 +223,17 @@ export function ReportEditor({ services }: ReportEditorProps) {
           <CardHeader className="report-preview-header">
             <div>
               <CardTitle>报告预览</CardTitle>
-              <p>{records.length} 条线缆记录</p>
+              <p>
+                {records.length} 条线缆记录
+                {editing && pendingDeletes.size > 0
+                  ? `（待删除 ${pendingDeletes.size} 条，保存后生效）`
+                  : ''}
+              </p>
+              {draft.cableType === 'MPO' && (
+                <p className="report-mpo-preview-note">
+                  MPO 模板按规范在 PDF 中将单条长度、余量输出为 -，汇总总长输出为 0 m。
+                </p>
+              )}
             </div>
             <ReportActions
               state={workflow.state}
@@ -208,10 +242,12 @@ export function ReportEditor({ services }: ReportEditorProps) {
               canGenerate={workflow.canGenerate}
               onBeginEditing={() => {
                 draftStore.reset(records);
+                setPendingDeletes(new Set());
                 setEditing(true);
               }}
               onSaveEditing={() => {
-                workflow.applyCableLabels(draftStore.snapshot());
+                workflow.applyCableLabels(draftStore.snapshot(), pendingDeletes);
+                setPendingDeletes(new Set());
                 setEditing(false);
               }}
               onCancelEditing={leaveEditing}
@@ -227,9 +263,11 @@ export function ReportEditor({ services }: ReportEditorProps) {
             ) : (
               <VirtualRecordTable
                 records={records}
+                cableType={draft.cableType}
                 draftStore={draftStore}
                 editing={editing}
-                onDelete={workflow.deleteRecord}
+                pendingDeletes={editing ? pendingDeletes : undefined}
+                onDelete={editing ? togglePendingDelete : workflow.deleteRecord}
               />
             )}
           </CardContent>

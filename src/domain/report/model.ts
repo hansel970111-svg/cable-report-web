@@ -16,6 +16,8 @@ export type CableImportRow = {
   };
 };
 
+export type CableRecordTimeSource = 'imported' | 'generated';
+
 export type CableRecord = {
   id: string;
   cableLabel: string;
@@ -25,6 +27,7 @@ export type CableRecord = {
   length: number;
   nextMargin: number;
   dateTime: string;
+  timeSource?: CableRecordTimeSource;
 };
 
 export type ReportDraft = {

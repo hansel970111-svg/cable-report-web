@@ -30,6 +30,41 @@ function toDate(value: Pick<WorkingTime, 'year' | 'month' | 'day'>): Date {
   return new Date(value.year, value.month - 1, value.day);
 }
 
+export function normalizeToNearestPriorWeekday(date: Date): Date {
+  const normalized = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+  while (normalized.getDay() === 0 || normalized.getDay() === 6) {
+    normalized.setDate(normalized.getDate() - 1);
+  }
+  return normalized;
+}
+
+export function defaultStartingDateTime(now: Date = new Date()): string {
+  const weekday = normalizeToNearestPriorWeekday(now);
+  return formatReportDateTime({
+    day: weekday.getDate(),
+    month: weekday.getMonth() + 1,
+    year: weekday.getFullYear(),
+    hour: 9,
+    minute: 0,
+    second: 0,
+    ampm: 'AM',
+  });
+}
+
+function normalizeInitialWorkingDate(value: WorkingTime): WorkingTime {
+  const weekday = normalizeToNearestPriorWeekday(toDate(value));
+  return {
+    ...value,
+    year: weekday.getFullYear(),
+    month: weekday.getMonth() + 1,
+    day: weekday.getDate(),
+  };
+}
+
 function nextWorkingDate(value: Pick<WorkingTime, 'year' | 'month' | 'day'>) {
   const date = toDate(value);
   do {
@@ -92,7 +127,10 @@ export function generateWorkingTimes(
   const parsed = parseReportDateTime(startingDateTime);
   if (!parsed) return [];
 
-  let current = moveIntoWorkingHours(toWorkingTime(parsed), random);
+  let current = moveIntoWorkingHours(
+    normalizeInitialWorkingDate(toWorkingTime(parsed)),
+    random,
+  );
   const times = [formatWorkingTime(current)];
 
   for (let index = 1; index < count; index += 1) {

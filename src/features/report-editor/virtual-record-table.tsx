@@ -7,16 +7,18 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Undo2 } from 'lucide-react';
 
-import type { CableRecord } from '@/domain/report/model';
+import type { CableRecord, CableType } from '@/domain/report/model';
 import { cableLabelValidationMessage } from '@/domain/report/schema';
 import type { RecordDraftStore } from './record-draft-store';
 
 export type VirtualRecordTableProps = {
   records: readonly CableRecord[];
+  cableType?: CableType;
   draftStore: RecordDraftStore;
   editing: boolean;
+  pendingDeletes?: ReadonlySet<string>;
   viewportHeight?: number;
   rowHeight?: number;
   overscan?: number;
@@ -25,21 +27,25 @@ export type VirtualRecordTableProps = {
 
 type VirtualRecordRowProps = {
   record: CableRecord;
+  cableType?: CableType;
   recordIndex: number;
   start: number;
   size: number;
   draftStore: RecordDraftStore;
   editing: boolean;
+  pendingDelete: boolean;
   onDelete(id: string): void;
 };
 
 const VirtualRecordRow = memo(function VirtualRecordRow({
   record,
+  cableType,
   recordIndex,
   start,
   size,
   draftStore,
   editing,
+  pendingDelete,
   onDelete,
 }: VirtualRecordRowProps) {
   const subscribe = useCallback(
@@ -53,14 +59,22 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   const cableLabel = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const inputId = `cable-label-${record.id}`;
   const errorId = `${inputId}-error`;
-  const validationMessage = cableLabelValidationMessage(cableLabel);
+  const validationMessage = pendingDelete
+    ? null
+    : cableLabelValidationMessage(cableLabel);
+  const isMpo = cableType === 'MPO';
 
   return (
     <div
       role="row"
       aria-rowindex={recordIndex + 2}
       data-record-id={record.id}
-      className="virtual-record-grid virtual-record-row"
+      data-pending-delete={pendingDelete ? 'true' : undefined}
+      className={
+        pendingDelete
+          ? 'virtual-record-grid virtual-record-row virtual-record-row-pending-delete'
+          : 'virtual-record-grid virtual-record-row'
+      }
       style={{
         height: `${size}px`,
         transform: `translateY(${start}px)`,
@@ -71,29 +85,36 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
       </div>
       <div role="cell" className="record-label-cell">
         {editing ? (
-          <>
-            <label htmlFor={inputId} className="sr-only">
-              {`第 ${recordIndex + 1} 条 Cable Label`}
-            </label>
-            <input
-              id={inputId}
-              className="record-label-input"
-              value={cableLabel}
-              required
-              type="text"
-              spellCheck={false}
-              autoCapitalize="off"
-              title={validationMessage ?? cableLabel}
-              aria-invalid={validationMessage !== null}
-              aria-describedby={validationMessage === null ? undefined : errorId}
-              onChange={event => draftStore.set(record.id, event.target.value)}
-            />
-            {validationMessage !== null && (
-              <span id={errorId} role="alert" className="sr-only">
-                {validationMessage}
-              </span>
-            )}
-          </>
+          pendingDelete ? (
+            <span className="record-pending-delete-label" title={`${cableLabel}（待删除）`}>
+              <span className="record-pending-delete-text">{cableLabel}</span>
+              <span className="record-pending-delete-badge">待删除</span>
+            </span>
+          ) : (
+            <>
+              <label htmlFor={inputId} className="sr-only">
+                {`第 ${recordIndex + 1} 条 Cable Label`}
+              </label>
+              <input
+                id={inputId}
+                className="record-label-input"
+                value={cableLabel}
+                required
+                type="text"
+                spellCheck={false}
+                autoCapitalize="off"
+                title={validationMessage ?? cableLabel}
+                aria-invalid={validationMessage !== null}
+                aria-describedby={validationMessage === null ? undefined : errorId}
+                onChange={event => draftStore.set(record.id, event.target.value)}
+              />
+              {validationMessage !== null && (
+                <span id={errorId} role="alert" className="sr-only">
+                  {validationMessage}
+                </span>
+              )}
+            </>
+          )
         ) : (
           <span
             className="record-label-text"
@@ -111,11 +132,29 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
       <div role="cell" className="record-secondary">
         {record.result}
       </div>
-      <div role="cell" className="record-secondary record-number">
-        {record.length.toFixed(1)} m
+      <div
+        role="cell"
+        className={
+          isMpo
+            ? 'record-secondary record-number record-number-mpo'
+            : 'record-secondary record-number'
+        }
+        title={isMpo ? 'MPO 模板在 PDF 中将长度输出为 -，汇总总长输出为 0 m' : undefined}
+      >
+        <span>{record.length.toFixed(1)} m</span>
+        {isMpo && <span className="record-pdf-output-hint">PDF: -</span>}
       </div>
-      <div role="cell" className="record-secondary record-number">
-        {record.nextMargin.toFixed(1)} dB
+      <div
+        role="cell"
+        className={
+          isMpo
+            ? 'record-secondary record-number record-number-mpo'
+            : 'record-secondary record-number'
+        }
+        title={isMpo ? 'MPO 模板在 PDF 中将余量输出为 -' : undefined}
+      >
+        <span>{record.nextMargin.toFixed(1)} dB</span>
+        {isMpo && <span className="record-pdf-output-hint">PDF: -</span>}
       </div>
       <div role="cell" className="record-time">
         {record.dateTime}
@@ -123,11 +162,24 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
       <div role="cell" className="record-action">
         <button
           type="button"
-          className="record-delete-button"
-          aria-label={`删除线缆 ${cableLabel}`}
+          className={
+            pendingDelete
+              ? 'record-delete-button record-undo-button'
+              : 'record-delete-button'
+          }
+          aria-label={
+            pendingDelete
+              ? `撤销删除线缆 ${cableLabel}`
+              : `删除线缆 ${cableLabel}`
+          }
+          title={pendingDelete ? '撤销删除' : '删除记录'}
           onClick={() => onDelete(record.id)}
         >
-          <Trash2 aria-hidden="true" />
+          {pendingDelete ? (
+            <Undo2 aria-hidden="true" />
+          ) : (
+            <Trash2 aria-hidden="true" />
+          )}
         </button>
       </div>
     </div>
@@ -136,8 +188,10 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
 
 export function VirtualRecordTable({
   records,
+  cableType,
   draftStore,
   editing,
+  pendingDeletes,
   viewportHeight = 560,
   rowHeight = 52,
   overscan = 20,
@@ -182,8 +236,12 @@ export function VirtualRecordTable({
           <div role="columnheader">Cable Label</div>
           <div role="columnheader" className="record-secondary">标准</div>
           <div role="columnheader" className="record-secondary">结果</div>
-          <div role="columnheader" className="record-secondary">长度</div>
-          <div role="columnheader" className="record-secondary">余量</div>
+          <div role="columnheader" className="record-secondary">
+            {cableType === 'MPO' ? '长度 (PDF -)' : '长度'}
+          </div>
+          <div role="columnheader" className="record-secondary">
+            {cableType === 'MPO' ? '余量 (PDF -)' : '余量'}
+          </div>
           <div role="columnheader">测试时间</div>
           <div role="columnheader">操作</div>
         </div>
@@ -206,11 +264,13 @@ export function VirtualRecordTable({
               <VirtualRecordRow
                 key={record.id}
                 record={record}
+                cableType={cableType}
                 recordIndex={virtualRow.index}
                 start={virtualRow.start}
                 size={virtualRow.size}
                 draftStore={draftStore}
                 editing={editing}
+                pendingDelete={Boolean(editing && pendingDeletes?.has(record.id))}
                 onDelete={onDelete}
               />
             );

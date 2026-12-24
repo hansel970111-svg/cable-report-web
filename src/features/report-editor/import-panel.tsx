@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,12 @@ const CABLE_TYPES: readonly CableType[] = [
 ];
 const SITE_INPUT_PATTERN = String.raw`[A-Za-z0-9: \-]+`;
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export type ImportPanelProps = {
   file: File | null;
   cableType: CableType;
@@ -28,10 +35,13 @@ export type ImportPanelProps = {
   startingDateTime: string;
   importing: boolean;
   operationInProgress: boolean;
+  hasDraftRecords?: boolean;
+  importedTimeCount?: number;
   onFileChange(file: File | null): void;
   onCableTypeChange(cableType: CableType): void;
   onSiteChange(site: string): void;
   onStartingDateTimeChange(value: string): void;
+  onResequenceAllDateTimes?: () => void;
   onImport(): Promise<void>;
   onCancel(): void;
 };
@@ -43,17 +53,27 @@ export function ImportPanel({
   startingDateTime,
   importing,
   operationInProgress,
+  hasDraftRecords = false,
+  importedTimeCount = 0,
   onFileChange,
   onCableTypeChange,
   onSiteChange,
   onStartingDateTimeChange,
+  onResequenceAllDateTimes,
   onImport,
   onCancel,
 }: ImportPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const siteErrorId = 'report-site-error';
   // Keep the initial form quiet. Once the user enters anything, surface a
   // schema-aligned error immediately (including whitespace-only input).
   const siteIssue = site.length === 0 ? null : siteValidationMessage(site);
+
+  useEffect(() => {
+    if (file === null && fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, [file]);
 
   return (
     <Card className="report-editor-card">
@@ -106,18 +126,37 @@ export function ImportPanel({
 
           <div className="report-field report-date-time-field">
             <Label>起始测试时间</Label>
-            <DateTimePicker
-              value={startingDateTime}
-              onChange={onStartingDateTimeChange}
-              className="report-date-time-picker"
-            />
+            <div className="report-date-time-row">
+              <DateTimePicker
+                value={startingDateTime}
+                onChange={onStartingDateTimeChange}
+                className="report-date-time-picker"
+                disabled={operationInProgress}
+              />
+              {hasDraftRecords && onResequenceAllDateTimes && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={operationInProgress}
+                  onClick={onResequenceAllDateTimes}
+                >
+                  用起始时间重排全部记录
+                </Button>
+              )}
+            </div>
+            {hasDraftRecords && importedTimeCount > 0 && (
+              <p className="report-date-time-hint">
+                当前有 {importedTimeCount} 条记录保留源表有效导入时间；修改起始时间默认仅重排自动生成时间的记录。
+              </p>
+            )}
           </div>
 
           <div className="report-field report-file-field">
             <Label htmlFor="report-excel-file">Excel 布线表</Label>
             <div className="report-file-control">
               <Input
-                key={file?.name ?? 'empty-file'}
+                ref={fileInputRef}
                 id="report-excel-file"
                 type="file"
                 accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -129,12 +168,20 @@ export function ImportPanel({
                   variant="outline"
                   size="icon"
                   aria-label="清除 Excel 文件"
-                  onClick={() => onFileChange(null)}
+                  onClick={() => {
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                    onFileChange(null);
+                  }}
                 >
                   <X aria-hidden="true" />
                 </Button>
               )}
             </div>
+            {file !== null && (
+              <p className="report-file-meta" data-selected-file={file.name}>
+                已选择：{file.name}（{formatFileSize(file.size)}）
+              </p>
+            )}
           </div>
 
           <div className="report-import-actions">

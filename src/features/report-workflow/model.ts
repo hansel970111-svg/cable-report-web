@@ -43,10 +43,12 @@ export type DraftChange =
       kind: 'starting-date-time';
       value: string;
       dateTimes: readonly string[];
+      markAllGenerated?: boolean;
     }
   | {
       kind: 'cable-labels';
       values: ReadonlyMap<string, string>;
+      deletedIds?: ReadonlySet<string>;
     }
   | { kind: 'delete'; id: string };
 

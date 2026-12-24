@@ -105,6 +105,7 @@ export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
     .min(-REPORT_FIELD_LIMITS.nextMargin, `测试余量不能小于 -${REPORT_FIELD_LIMITS.nextMargin} dB。`)
     .max(REPORT_FIELD_LIMITS.nextMargin, `测试余量不能超过 ${REPORT_FIELD_LIMITS.nextMargin} dB。`),
   dateTime: z.string().refine(isValidReportDateTime, '测试时间格式无效。'),
+  timeSource: z.enum(['imported', 'generated']).optional(),
 });
 
 export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({

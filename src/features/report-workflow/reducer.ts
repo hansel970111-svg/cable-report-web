@@ -162,9 +162,16 @@ function applyStartingDateTimeChange(
   let recordsChanged = false;
   const records = source.records.map((record, index) => {
     const dateTime = change.dateTimes[index];
-    if (dateTime === undefined || dateTime === record.dateTime) return record;
+    const nextTimeSource = change.markAllGenerated ? 'generated' as const : record.timeSource;
+    const dateChanged = dateTime !== undefined && dateTime !== record.dateTime;
+    const sourceChanged = change.markAllGenerated && record.timeSource !== 'generated';
+    if (!dateChanged && !sourceChanged) return record;
     recordsChanged = true;
-    return { ...record, dateTime };
+    return {
+      ...record,
+      dateTime: dateTime ?? record.dateTime,
+      ...(nextTimeSource !== undefined ? { timeSource: nextTimeSource } : {}),
+    };
   });
   const selectionChanged = model.selection.startingDateTime !== change.value;
   if (!selectionChanged && !recordsChanged) return model;
@@ -182,22 +189,36 @@ function applyCableLabelChanges(
   model: WorkflowModel,
   source: ReportDraft | null,
   values: ReadonlyMap<string, string>,
+  deletedIds?: ReadonlySet<string>,
 ): WorkflowModel {
-  if (source === null || values.size === 0) return model;
+  const hasDeletes = deletedIds !== undefined && deletedIds.size > 0;
+  if (source === null || (values.size === 0 && !hasDeletes)) return model;
 
   let changed = false;
-  const records = source.records.map(record => {
-    if (!values.has(record.id)) return record;
+  const records = [];
+  for (const record of source.records) {
+    if (hasDeletes && deletedIds.has(record.id)) {
+      changed = true;
+      continue;
+    }
+    if (!values.has(record.id)) {
+      records.push(record);
+      continue;
+    }
     const rawCableLabel = values.get(record.id);
-    if (rawCableLabel === undefined) return record;
+    if (rawCableLabel === undefined) {
+      records.push(record);
+      continue;
+    }
     const cableLabel = rawCableLabel.trim();
     const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
     if (record.cableLabel === cableLabel && record.cableNumber === cableNumber) {
-      return record;
+      records.push(record);
+      continue;
     }
     changed = true;
-    return { ...record, cableLabel, cableNumber };
-  });
+    records.push({ ...record, cableLabel, cableNumber });
+  }
   if (!changed) return model;
 
   const revision = model.revision + 1;
@@ -237,7 +258,12 @@ function applyDraftChange(
     case 'starting-date-time':
       return applyStartingDateTimeChange(model, source, change);
     case 'cable-labels':
-      return applyCableLabelChanges(model, source, change.values);
+      return applyCableLabelChanges(
+        model,
+        source,
+        change.values,
+        change.deletedIds,
+      );
     case 'delete':
       return applyDelete(model, source, change.id);
   }

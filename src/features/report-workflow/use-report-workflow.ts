@@ -19,7 +19,10 @@ import {
   mathRandomSource,
   type RandomSource,
 } from '@/domain/report/random-source';
-import { generateWorkingTimes } from '@/domain/report/time-sequence';
+import {
+  defaultStartingDateTime,
+  generateWorkingTimes,
+} from '@/domain/report/time-sequence';
 import type { ImportIntegrity } from '@/features/import-excel/contracts';
 import type { WorkflowAction, WorkflowModel, WorkflowSelection } from './model';
 import {
@@ -50,7 +53,11 @@ export type ReportWorkflow = {
   selectCableType(cableType: CableType): void;
   changeSite(site: string): void;
   changeStartingDateTime(value: string): void;
-  applyCableLabels(values: ReadonlyMap<string, string>): void;
+  resequenceAllDateTimes(): void;
+  applyCableLabels(
+    values: ReadonlyMap<string, string>,
+    deletedIds?: ReadonlySet<string>,
+  ): void;
   deleteRecord(id: string): void;
   importSelected(): Promise<void>;
   generateAndSave(): Promise<void>;
@@ -88,13 +95,6 @@ type PublicFailure = {
   message: string;
   retryable: boolean;
 };
-
-function defaultStartingDateTime(): string {
-  const now = new Date();
-  const day = String(now.getDate()).padStart(2, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  return `${day}-${month}-${now.getFullYear()} 09:00:00 AM`;
-}
 
 function initialSelection(
   override: Partial<WorkflowSelection> | undefined,
@@ -566,14 +566,18 @@ export function useReportWorkflow(
     const source = editableDraft(current);
     let dateTimes: readonly string[] = [];
     if (source !== null) {
-      const generated = generateWorkingTimes(
-        value,
-        source.records.length,
-        randomRef.current,
-      );
-      dateTimes = generated.length === source.records.length
-        ? generated
-        : source.records.map(() => value);
+      const generatedCount = source.records.filter(
+        record => record.timeSource !== 'imported',
+      ).length;
+      const generated = generatedCount > 0
+        ? generateWorkingTimes(value, generatedCount, randomRef.current)
+        : [];
+      let generatedCursor = 0;
+      dateTimes = source.records.map(record => {
+        if (record.timeSource === 'imported') return record.dateTime;
+        const nextTime = generated[generatedCursor++];
+        return nextTime ?? value;
+      });
     }
     invalidateForMutation();
     dispatch({
@@ -582,12 +586,46 @@ export function useReportWorkflow(
     });
   }, [dispatch, invalidateForMutation]);
 
-  const applyCableLabels = useCallback((values: ReadonlyMap<string, string>) => {
+  const resequenceAllDateTimes = useCallback(() => {
+    const current = modelRef.current;
+    const source = editableDraft(current);
+    if (source === null || source.records.length === 0) return;
+    const value = current.selection.startingDateTime;
+    const generated = generateWorkingTimes(
+      value,
+      source.records.length,
+      randomRef.current,
+    );
+    const dateTimes = generated.length === source.records.length
+      ? generated
+      : source.records.map(() => value);
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'starting-date-time',
+        value,
+        dateTimes,
+        markAllGenerated: true,
+      },
+    });
+  }, [dispatch, invalidateForMutation]);
+
+  const applyCableLabels = useCallback((
+    values: ReadonlyMap<string, string>,
+    deletedIds?: ReadonlySet<string>,
+  ) => {
     const source = editableDraft(modelRef.current);
-    if (source === null || values.size === 0) return;
+    const pendingDeletes = deletedIds && deletedIds.size > 0
+      ? new Set(deletedIds)
+      : undefined;
+    if (source === null || (values.size === 0 && !pendingDeletes)) return;
     const normalizedValues = new Map<string, string>();
     values.forEach((value, id) => normalizedValues.set(id, value.trim()));
-    const changes = source.records.some(record => {
+    const hasDeletes = pendingDeletes !== undefined
+      && source.records.some(record => pendingDeletes.has(record.id));
+    const hasLabelChanges = source.records.some(record => {
+      if (pendingDeletes?.has(record.id)) return false;
       const value = normalizedValues.get(record.id);
       return value !== undefined
         && (record.cableLabel !== value
@@ -596,11 +634,15 @@ export function useReportWorkflow(
             source.cableType,
           ));
     });
-    if (!changes) return;
+    if (!hasDeletes && !hasLabelChanges) return;
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
-      change: { kind: 'cable-labels', values: normalizedValues },
+      change: {
+        kind: 'cable-labels',
+        values: normalizedValues,
+        deletedIds: pendingDeletes,
+      },
     });
   }, [dispatch, invalidateForMutation]);
 
@@ -703,6 +745,7 @@ export function useReportWorkflow(
     selectCableType,
     changeSite,
     changeStartingDateTime,
+    resequenceAllDateTimes,
     applyCableLabels,
     deleteRecord,
     importSelected: startImport,

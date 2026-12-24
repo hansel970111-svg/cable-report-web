@@ -596,4 +596,104 @@ describe('generate and save ownership', () => {
 
     expect(savePdf).not.toHaveBeenCalled();
   });
+
+  it('preserves imported timestamps on startingDateTime change and supports explicit full resequence', async () => {
+    const mixedImport: ImportExcelResult = {
+      rows: [
+        {
+          cableNumber: '1',
+          cableTypeText: '红',
+          length: 20,
+          dateTime: '08-07-2026 02:15:30 PM',
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 2, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+        {
+          cableNumber: '2',
+          cableTypeText: '红',
+          length: 20,
+          dateTime: null,
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+      ],
+      metadata: { sheetNames: ['OOB'], detectedColumns: {}, rule: 'cat5e-oob' },
+    };
+    const services = makeServices({ importExcel: vi.fn(async () => mixedImport) });
+    const { result } = renderHook(() => useReportWorkflow({
+      services,
+      initialSelection: {
+        file: makeFile(),
+        cableType: 'Cat 5e',
+        site: 'M138-DE46',
+        startingDateTime: '10-07-2026 09:00:00 AM',
+      },
+      random: { next: () => 0 },
+      idFactory: (_row, idx) => `record-${idx + 1}`,
+      createOperationId: operationIds(),
+    }), { wrapper });
+
+    await act(async () => result.current.importSelected());
+    expect(result.current.model.recoverableDraft?.records.map(r => [r.dateTime, r.timeSource]))
+      .toEqual([
+        ['08-07-2026 02:15:30 PM', 'imported'],
+        ['10-07-2026 09:00:50 AM', 'generated'],
+      ]);
+
+    act(() => result.current.changeStartingDateTime('10-07-2026 10:30:15 AM'));
+    expect(result.current.model.recoverableDraft?.records.map(r => [r.dateTime, r.timeSource]))
+      .toEqual([
+        ['08-07-2026 02:15:30 PM', 'imported'],
+        ['10-07-2026 10:30:15 AM', 'generated'],
+      ]);
+
+    act(() => result.current.resequenceAllDateTimes());
+    expect(result.current.model.recoverableDraft?.records.map(r => [r.dateTime, r.timeSource]))
+      .toEqual([
+        ['10-07-2026 10:30:15 AM', 'generated'],
+        ['10-07-2026 10:31:05 AM', 'generated'],
+      ]);
+  });
+
+  it('commits label edits and pending deletes atomically in one revision', async () => {
+    const twoRows: ImportExcelResult = {
+      rows: [
+        importResult.rows[0],
+        {
+          ...importResult.rows[0],
+          cableNumber: '43',
+          source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+      ],
+      metadata: importResult.metadata,
+    };
+    const services = makeServices({ importExcel: vi.fn(async () => twoRows) });
+    const { result } = renderHook(() => useReportWorkflow({
+      services,
+      initialSelection: {
+        file: makeFile(),
+        cableType: 'Cat 5e',
+        site: 'M138-DE46',
+        startingDateTime: '10-07-2026 09:00:00 AM',
+      },
+      random: { next: () => 0.5 },
+      idFactory: (_row, idx) => `record-${idx + 1}`,
+      createOperationId: operationIds(),
+    }), { wrapper });
+
+    await act(async () => result.current.importSelected());
+    const revisionBefore = result.current.model.revision;
+    act(() => {
+      result.current.applyCableLabels(
+        new Map([['record-1', '#99'], ['record-2', '#100']]),
+        new Set(['record-2']),
+      );
+    });
+
+    expect(result.current.model.revision).toBe(revisionBefore + 1);
+    expect(result.current.model.recoverableDraft?.records).toHaveLength(1);
+    expect(result.current.model.recoverableDraft?.records[0].cableLabel).toBe('#99');
+  });
 });

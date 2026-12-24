@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import type { RandomSource } from './random-source';
-import { generateWorkingTimes } from './time-sequence';
+import {
+  defaultStartingDateTime,
+  generateWorkingTimes,
+} from './time-sequence';
 
 function sequence(values: readonly number[]): RandomSource {
   let index = 0;
@@ -74,4 +77,30 @@ test('rejects invalid real dates and returns no entries for count zero', () => {
     0,
     sequence([]),
   )).toEqual([]);
+});
+
+test('rolls weekend defaultStartingDateTime back to the nearest prior Friday', () => {
+  // 2026-07-11 is Saturday, 2026-07-12 is Sunday, 2026-07-10 is Friday
+  expect(defaultStartingDateTime(new Date(2026, 6, 11, 14, 30, 0)))
+    .toBe('10-07-2026 09:00:00 AM');
+  expect(defaultStartingDateTime(new Date(2026, 6, 12, 10, 0, 0)))
+    .toBe('10-07-2026 09:00:00 AM');
+  expect(defaultStartingDateTime(new Date(2026, 6, 8, 16, 45, 0)))
+    .toBe('08-07-2026 09:00:00 AM');
+});
+
+test('rolls weekend initial startingDateTime back to Friday when generating working times', () => {
+  expect(generateWorkingTimes(
+    '11-07-2026 09:30:00 AM',
+    2,
+    sequence([0]),
+  )).toEqual([
+    '10-07-2026 09:30:00 AM',
+    '10-07-2026 09:30:50 AM',
+  ]);
+  expect(generateWorkingTimes(
+    '12-07-2026 08:45:00 AM',
+    1,
+    sequence([0, 0]),
+  )).toEqual(['10-07-2026 09:01:00 AM']);
 });
