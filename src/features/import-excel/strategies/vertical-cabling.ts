@@ -4,12 +4,16 @@ import {
   matchesRedCableType,
   normalizeCell,
   readDateTime,
-  readLength,
+  displayIdentifiers,
+  isVerticalCablingSheetName,
   readSheetRows,
   type DetectedColumns,
   type ExcelRow,
   type VerticalColumnProfile,
 } from '../column-detection';
+import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
+import { readLength } from '../cable-length';
+import { destinationPort, endpointIdentity, isRackStatus, RiserEvidence } from '../vertical-evidence';
 import { ImportExcelError } from '../errors';
 import { defineStrategy, recordLimitExceeded, type StrategyExtraction } from './strategy';
 
@@ -74,74 +78,127 @@ function emptyExtraction(): StrategyExtraction {
   };
 }
 
-function isVerticalCablingSheetName(sheetName: string): boolean {
-  return sheetName.toLowerCase().replace(/[\s_-]/g, '').includes('verticalcabling');
-}
-
 export const verticalCablingStrategy = defineStrategy(
   'Cat 5e (Vertical Cabling)',
   (context, limits) => {
-    const sheetName = context.workbook.SheetNames.find(
-      isVerticalCablingSheetName,
-    );
-    if (!sheetName) return emptyExtraction();
-
-    const { rows: sheetRows, firstRowNumber } = readSheetRows(
-      context.workbook.Sheets[sheetName],
-    );
-    if (sheetRows.length === 0) return emptyExtraction();
-
-    const columns = detectVerticalColumns(sheetRows);
-    if (!columns) return emptyExtraction();
-
     const rows: CableImportRow[] = [];
-    for (let rowIndex = columns.headerRowIndex + 1; rowIndex < sheetRows.length; rowIndex++) {
-      const row = sheetRows[rowIndex];
-      const cableTypeText = normalizeCell(row[columns.cableTypeCol]);
-      if (!matchesRedCableType(cableTypeText)) continue;
-
-      const rackRoomColumn = columns.rackRoomCol >= 0 ? columns.rackRoomCol : 1;
-      const ruColumn = columns.ruCol >= 0 ? columns.ruCol : 2;
-      const cableBase = buildVerticalCableBaseWithFallback(
-        row,
-        rackRoomColumn,
-        ruColumn,
-      );
-      if (!cableBase) continue;
-
-      const qty = columns.qtyCol >= 0
-        ? Math.max(Number.parseInt(normalizeCell(row[columns.qtyCol]), 10) || 1, 1)
-        : 1;
-      if (qty > limits.maxQtyPerRow) {
-        throw new ImportExcelError(
-          'QTY_LIMIT_EXCEEDED',
-          `QTY exceeds the ${limits.maxQtyPerRow}-record per-row limit.`,
-          false,
-          'QTY',
-        );
+    let detectedColumns: DetectedColumns | undefined;
+    let blocking: ImportExcelError | undefined;
+    const evidence = new RiserEvidence();
+    let pendingRows = 0;
+    for (const [index, sheetName] of context.workbook.SheetNames.entries()) {
+      const check = context.integrity?.sheets[index] ?? createCheck(sheetName);
+      if (!isVerticalCablingSheetName(sheetName) || isReferenceSheet(sheetName)) {
+        recordIssue(check, '不在垂直布线工作表范围内');
+        continue;
       }
-      if (rows.length + qty > limits.maxRecords) {
-        throw recordLimitExceeded(limits.maxRecords);
+      const worksheet = context.workbook.Sheets[sheetName];
+      const { rows: sheetRows, firstRowNumber, firstColumn } = readSheetRows(worksheet);
+      const columns = detectVerticalColumns(sheetRows);
+      if (!columns) {
+        recordIssue(check, sheetRows.length ? '未识别垂直布线表头' : '空工作表');
+        continue;
       }
+      for (let rowIndex = columns.headerRowIndex + 1; rowIndex < sheetRows.length; rowIndex++) {
+        const row = sheetRows[rowIndex];
+        const cableTypeText = normalizeCell(row[columns.cableTypeCol]);
+        const rowNumber = firstRowNumber + rowIndex;
+        if (!matchesRedCableType(cableTypeText)) {
+          if (cableTypeText || normalizeCell(row[columns.rackRoomCol])) {
+            check.unmatched++;
+            recordIssue(check, cableTypeText ? '非红网线型' : '线型缺失', rowNumber,
+              firstColumn + columns.cableTypeCol);
+          }
+          continue;
+        }
+        check.recognized++;
 
-      for (let expansionIndex = 0; expansionIndex < qty; expansionIndex++) {
-        rows.push({
-          cableNumber: `${cableBase}-${expansionIndex + 1}`,
-          cableTypeText,
-          length: readLength(row, columns.lengthCols),
-          dateTime: readDateTime(row, columns.dateTimeCol),
-          sourceLabel: null,
-          bandwidth: null,
-          source: {
-            sheetName,
-            rowNumber: firstRowNumber + rowIndex,
-            expansionIndex,
-            rule: 'vertical-cabling',
-          },
-        });
+        const aPosition = columns.headers.findIndex(v => /^A端?(位置|机柜)$/i.test(normalizeCell(v)));
+        const rackRoomColumn = aPosition >= 0 ? aPosition : columns.rackRoomCol >= 0 ? columns.rackRoomCol : 1;
+        const ruColumn = columns.ruCol >= 0 ? columns.ruCol : 2;
+        let identifiers = displayIdentifiers(worksheet, row, rowNumber, firstColumn,
+          [rackRoomColumn, ruColumn, 0, 4]);
+        const original = normalizeCell(identifiers[rackRoomColumn]);
+        const rack = original.replace(/\t+(?=[._-])|(?<=[._-])\t+/g, '');
+        if (original !== rack) {
+          identifiers = identifiers.slice();
+          identifiers[rackRoomColumn] = rack;
+          recordIssue(check, '机柜分隔符旁的制表符已清理，保留完整机柜标识', rowNumber,
+            firstColumn + rackRoomColumn);
+        }
+        const cableBase = buildVerticalCableBaseWithFallback(identifiers, rackRoomColumn, ruColumn);
+        const needsRack = isRackStatus(rack) || (!rack && aPosition >= 0);
+        if (!needsRack && !cableBase) {
+          check.skipped++;
+          recordIssue(check, '缺少机柜或可用标识', rowNumber, firstColumn + rackRoomColumn);
+          continue;
+        }
+
+        const qty = columns.qtyCol >= 0
+          ? Math.max(Number.parseInt(normalizeCell(row[columns.qtyCol]), 10) || 1, 1)
+          : 1;
+        if (qty > limits.maxQtyPerRow) {
+          recordIssue(check, '单行数量超过展开上限', rowNumber, firstColumn + columns.qtyCol);
+          throw new ImportExcelError(
+            'QTY_LIMIT_EXCEEDED',
+            `QTY exceeds the ${limits.maxQtyPerRow}-record per-row limit.`,
+            false,
+            'QTY',
+          );
+        }
+        check.expanded += qty;
+        if (rows.length + qty > limits.maxRecords) {
+          recordIssue(check, '累计数量超过报告上限', rowNumber);
+          throw recordLimitExceeded(limits.maxRecords);
+        }
+
+        detectedColumns ??= detectedVerticalColumns(columns);
+        let length: number;
+        try {
+          length = readLength(row, columns.lengthCols, 'firstNumeric', columns.headers,
+            { sheetName, rowNumber, firstColumn, worksheet });
+        } catch (error) {
+          if (!(error instanceof ImportExcelError)) throw error;
+          blocking ??= error;
+          check.skipped += qty;
+          recordError(check, error, rowNumber);
+          continue;
+        }
+        const key = endpointIdentity(columns.headers, identifiers, normalizeCell(identifiers[ruColumn]),
+          cableTypeText, length);
+        if (needsRack) {
+          if (++pendingRows > limits.maxRecords) throw recordLimitExceeded(limits.maxRecords);
+          evidence.detail(qty === 1 ? key : '', {
+            check, row:rowNumber, column:firstColumn + rackRoomColumn, port:destinationPort(columns.headers, identifiers),
+          });
+          continue;
+        }
+        if (rack && key && columns.qtyCol >= 0 && /^[1-9]\d*$/.test(normalizeCell(row[columns.qtyCol]))) {
+          evidence.summary(key, { check, row:rowNumber, column:firstColumn + columns.qtyCol, rack, qty });
+        }
+        check.imported += qty;
+        for (let expansionIndex = 0; expansionIndex < qty; expansionIndex++) {
+          rows.push({
+            cableNumber: `${cableBase}-${expansionIndex + 1}`,
+            cableTypeText,
+            length,
+            dateTime: readDateTime(row, columns.dateTimeCol),
+            sourceLabel: null,
+            bandwidth: null,
+            source: {
+              sheetName,
+              rowNumber: firstRowNumber + rowIndex,
+              expansionIndex,
+              rule: 'vertical-cabling',
+            },
+          });
+        }
       }
     }
 
-    return { rows, detectedColumns: detectedVerticalColumns(columns) };
+    const mismatch = evidence.reconcile();
+    if (blocking) throw blocking;
+    if (mismatch) throw mismatch;
+    return detectedColumns ? { rows, detectedColumns } : emptyExtraction();
   },
 );

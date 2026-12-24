@@ -8,6 +8,7 @@ export type ExcelRow = unknown[];
 export type SheetRowsContext = {
   rows: ExcelRow[];
   firstRowNumber: number;
+  firstColumn: number;
 };
 
 export type DetectedColumns = Readonly<Record<string, string | null>>;
@@ -22,12 +23,19 @@ export type LengthMode = 'firstNumeric' | 'sumFirstTwoPlus50';
 export type CableNoMode = 'firstNonEmpty' | 'expandSegments';
 
 export type SheetColumnDetectionOptions = {
-  expandOdfSegments?: boolean;
+  expandOdfSegments?: boolean | 'paired';
 };
 
 export type SheetColumnProfile = {
   headerRowCount: number;
+  headers: ExcelRow;
   cableTypeCol: number;
+  revisedTypeCol: number;
+  connectorCols: number[];
+  automaticEndpoints: number[];
+  directColumn: number;
+  separateTerminal: boolean;
+  singlePatch: boolean;
   cableNoCol: number;
   cableNoCols: number[];
   cableNoMode: CableNoMode;
@@ -123,13 +131,32 @@ export function readSheetRows(
         },
       }
     : undefined;
+  const rows = XLSX.utils.sheet_to_json(worksheet, {
+    header: 1, defval: '', ...(selectedRange ? { range: selectedRange } : {}),
+  }) as ExcelRow[];
+  // A merged endpoint heading applies only to child *headings*. Never copy
+  // a merged data cell to a second record or borrow another row's length.
+  if (decodedRange) {
+    for (const { s, e } of worksheet['!merges'] ?? []) {
+      if (s.r !== e.r || s.c === e.c || s.r < decodedRange.s.r || s.r - decodedRange.s.r >= 29
+        || s.c < decodedRange.s.c || e.c > decodedRange.e.c) continue;
+      const i = s.r - decodedRange.s.r;
+      const parent = headerKey(rows[i]?.[s.c - decodedRange.s.c]);
+      const side = parent.match(/^(?:odf)?([abz])(?:端|odf|end)?$/)?.[1];
+      if (!side || !rows[i + 1]) continue;
+      for (let c = s.c; c <= e.c; c++) {
+        const col = c - decodedRange.s.c;
+        const value = rows[i + 1][col];
+        if ((isCableNo(value) || isLength(value)) && !segmentSide(value)) {
+          rows[i + 1][col] = side.toUpperCase() + '端' + normalizeCell(value);
+        }
+      }
+    }
+  }
   return {
-    rows: XLSX.utils.sheet_to_json(worksheet, {
-      header: 1,
-      defval: '',
-      ...(selectedRange ? { range: selectedRange } : {}),
-    }) as ExcelRow[],
-    firstRowNumber: reference ? XLSX.utils.decode_range(reference).s.r + 1 : 1,
+    rows,
+    firstRowNumber: (decodedRange?.s.r ?? 0) + 1,
+    firstColumn: decodedRange?.s.c ?? 0,
   };
 }
 
@@ -159,35 +186,133 @@ function findColumns(
   return columns;
 }
 
+function headerKey(value: unknown): string {
+  return normalizeLower(value).normalize('NFKC').replace(/[\s._-]+/g, '');
+}
+
+function isRevisedType(value: unknown): boolean {
+  return /^(?:变更后?线缆类型|revisedcabletype|updatedcabletype)$/.test(headerKey(value));
+}
+
+export function linkTypeColumn(row: ExcelRow, type: number, revision: number): number {
+  return revision >= 0 && normalizeCell(row[revision]) ? revision : type;
+}
+
+function isCableType(value: unknown): boolean {
+  const key = headerKey(value);
+  return isRevisedType(value) || /^(?:(?:线缆|线材|光缆|跳线|线|布线)类型|类型|cabletype|cablingtype|typeofcable|type|线型)(?:[(:/]|$)/.test(key)
+    || /^(?:线缆类型cabletype|cabletype线缆类型)$/.test(key);
+}
+
 function findCableTypeColumn(headers: ExcelRow): number {
-  const primaryColumn = findColumn(headers, headerLower => (
-    headerLower.includes('线缆类型')
-    || headerLower.includes('cable type')
-    || headerLower === 'type'
-    || headerLower === '类型'
-  ));
+  // The installation method (布线类型) can coexist with the actual medium.
+  const explicit = findColumn(headers, value => isCableType(value)
+    && /^(?:线缆类型|cabletype|typeofcable)/.test(headerKey(value)));
+  if (explicit >= 0) return explicit;
+  const primary = findColumn(headers, value => isCableType(value) && !/^(?:type|类型)$/.test(headerKey(value)));
+  if (primary >= 0) return primary;
+  const generic = findColumn(headers, isCableType);
+  if (generic >= 0) return generic;
+  return findColumn(headers, value => /接口类型|interfacetype/.test(headerKey(value)));
+}
 
-  if (primaryColumn >= 0) return primaryColumn;
-
-  return findColumn(headers, headerLower => (
-    headerLower.includes('接口类型') || headerLower.includes('interface type')
-  ));
+function isCableNo(value: unknown): boolean {
+  const key = headerKey(value);
+  return !/临时|正式标签|项目编号|对端线号|^\[|^【/.test(key)
+    && /^(?:(?:odf)?(?:[abz]端?|端|第?\d+段|segment\d+|odf\d*|[abz]odf))?(?:旧线号|线号|线缆编号|线材编号|线缆号|缆号|线缆标签|cableno|cablenumber|cableid|cablelabel(?:ling|ing)?|cable#|linkid)(?:$|[#:/(\d]|[abz]端?$|线号|cable)/.test(key);
 }
 
 function findCableNoColumn(headers: ExcelRow): number {
-  return findColumn(headers, headerLower => (
-    headerLower.includes('线号')
-    || headerLower.includes('cable no')
-    || headerLower.includes('cable label')
-  ));
+  return findColumn(headers, isCableNo);
 }
 
 function findCableNoColumns(headers: ExcelRow): number[] {
-  return findColumns(headers, headerLower => (
-    headerLower.includes('线号')
-    || headerLower.includes('cable no')
-    || headerLower.includes('cable label')
-  ));
+  return findColumns(headers, isCableNo);
+}
+
+function isLength(value: unknown): boolean {
+  const key = headerKey(value);
+  if (/^(?:长度单位|线长单位|lengthunits?|unitoflength)$/.test(key)) return false;
+  return key.length <= 42 && !/报价|单价|建议|说明|统计|不得|要求|上限|合计|最大|最小|备注|example|note/.test(key)
+    && (/线长|缆长|长度|length/.test(key)
+      || /^(?:cablelen|len|布线距离|线缆距离)(?:$|[(/]|cm|mm|km|m|米)/.test(key));
+}
+
+// Assemble only a contiguous band of heading rows. No forward filling of data,
+// quantities or measurements, even if the workbook uses merged cells below it.
+function headerBand(rows: ExcelRow[]): { headers: ExcelRow; start: number; end: number } | null {
+  const top = rows.slice(0, 30);
+  const fields = top.map(row => ({
+    type: findCableTypeColumn(row), data: hasCableDataHeaders(row),
+    primary: row.some(isCableType),
+    // Device descriptions often mention a rack's U position. Treat only
+    // standalone field names as a reason to extend a header into the data.
+    secondary: findQtyColumn(row) >= 0 || row.some(value =>
+      /^(?:[azb]端?)?(?:机柜)?(?:ru|u位(?:置)?)$/.test(headerKey(value))),
+  }));
+  let anchor = fields.findIndex(f => f.primary);
+  if (anchor < 0) anchor = fields.findIndex(f => f.data);
+  if (anchor < 0) return null;
+  let start = anchor;
+  let end = anchor;
+  for (let n = Math.max(0, anchor - 3); n <= Math.min(anchor + 3, top.length - 1); n++) {
+    const field = fields[n];
+    if (n > anchor && findLengthColumns(top[anchor]).some(c =>
+      typeof top[n][c] === 'number' || /^\d+(?:[.,]\d+)?\s*(?:m|cm|mm|米)?$/i.test(normalizeCell(top[n][c]))
+    )) break;
+    const nearType = fields[anchor].type;
+    const typeCell = normalizeCell(top[n][nearType]);
+    if (n > anchor && nearType >= 0 && typeCell && field.type < 0
+      && !/^(?:cable|线缆|type|类型|规格|cabling)$/i.test(typeCell)) break;
+    if (field.type >= 0 || field.data || field.secondary) {
+      start = Math.min(start, n);
+      end = Math.max(end, n);
+    }
+  }
+  const headers: ExcelRow = [];
+  for (const row of top.slice(start, end + 1)) {
+    row.forEach((value, i) => {
+      if (!normalizeCell(value)) return;
+      const previous = headers[i];
+      if (isCableType(previous) && !isCableType(value)) return;
+      if (isLength(previous) && (!isLength(value) || /\b(?:cm|km|mm|ft)\b|厘米|毫米|千米/i.test(String(previous)))) return;
+      if (isCableNo(previous) && !isCableNo(value)) return;
+      if (!previous || isCableType(value) || isCableNo(value) || isLength(value)
+        || findQtyColumn([value]) === 0 || findRuColumn([value]) === 0 || findRackRoomColumn([value]) === 0
+        || findDateTimeColumn([value]) === 0 || isSourceLabelHeader(normalizeLower(value))) {
+        headers[i] = value;
+      }
+    });
+  }
+  // Multi-level templates often use "Cable labelling" as a group over
+  // several sticker fields. It is not itself a per-link line number.
+  if (end > start) {
+    headers.forEach((v, i) => {
+      if (/^cablelabell?ing$/.test(headerKey(v))
+        && !isCableNo(top[end][i])) headers[i] = '';
+    });
+    const segmentHeaders = top.slice(start, end + 1).reverse()
+      .find(row => findLengthColumns(row).length >= 2);
+    if (segmentHeaders) {
+      // Prefer complete sibling measurements over an upper-level total.
+      headers.forEach((v, i) => {
+        // A numbered, adjacent pair on the parent row is a real last hop
+        // (or a direct link). An unnumbered overall total is not.
+        const paired = top.slice(start, end + 1).some(row =>
+          isLength(row[i]) && (isCableNo(row[i + 1]) || isCableNo(row[i - 1])));
+        if (isLength(v) && !isLength(segmentHeaders[i]) && !paired) headers[i] = '';
+      });
+    }
+  }
+  return { headers, start, end };
+}
+
+function segmentSide(value: unknown): string | undefined {
+  const key = headerKey(value);
+  const prefix = key.match(/^(?:odf)?([abz])(?:端|odf|线号|线长|长度|cable|length)/);
+  if (prefix) return prefix[1];
+  return key.match(/^(?:odf|segment|第)(\d+)/)?.[1]
+    ?? key.match(/(?:线号|线长|长度|cableno|cablelabel|length)([abz]|\d+)(?:端|\(|$)/)?.[1];
 }
 
 function getLengthColumnPriority(value: unknown): number {
@@ -227,6 +352,13 @@ function preferCableSegmentPairing(
   return first;
 }
 
+// A revision adjacent to its original measurement describes the same
+// physical hop, never another length for the ordered ODF matching.
+function isLengthRevision(headers: ExcelRow, index: number) {
+  return /^(?:线长|长度|length)$/.test(headerKey(headers[index - 1]))
+    && /^(?:新线长|新长度|变更后线长|变更后长度|revisedlength|updatedlength|newlength)$/.test(headerKey(headers[index]));
+}
+
 function pairCableSegmentColumns(
   headers: ExcelRow,
   cableNoColumns: number[],
@@ -235,8 +367,33 @@ function pairCableSegmentColumns(
   const orderedCableNoColumns = [...cableNoColumns]
     .sort((first, second) => first - second);
   const orderedLengthColumns = [...lengthColumns]
+    .filter(c => !isLengthRevision(headers, c))
+    .filter(c => !/总长|总线长|合计|total|overall|endtoend/.test(headerKey(headers[c])))
     .sort((first, second) => first - second);
   const cache = new Map<string, CableSegmentPairing>();
+  // Explicit side designations outrank distance and may be in reverse order.
+  const sides = orderedCableNoColumns.map(c => segmentSide(headers[c]));
+  const lengthSides = orderedLengthColumns.map(c => segmentSide(headers[c]));
+  if (sides.length > 1 && sides.every(Boolean) && lengthSides.some(Boolean)) {
+    const named = sides.map(side => orderedLengthColumns.filter((_, n) => lengthSides[n] === side));
+    if (new Set(sides).size !== sides.length || named.some(matches => matches.length !== 1)) return [];
+    return orderedCableNoColumns.map((cableNoColumn, i) => ({
+      cableNoColumn, lengthColumn: named[i][0], isOdfSegment: false,
+    }));
+  }
+  // Old bilingual ODF layouts can place the second line number beyond the
+  // remote device/port block. Require one ordered pair per distinct block.
+  if (orderedCableNoColumns.length >= 2 && orderedCableNoColumns.length === orderedLengthColumns.length
+    && headers.some(h => /odf/i.test(normalizeCell(h)))
+    && orderedCableNoColumns.every((id, i) => {
+      const length = orderedLengthColumns[i];
+      return Math.abs(id - length) <= 16 && (i === 0
+        || Math.min(id, length) > Math.max(orderedCableNoColumns[i-1], orderedLengthColumns[i-1]));
+    })) {
+    return orderedCableNoColumns.map((cableNoColumn, i) => ({
+      cableNoColumn, lengthColumn: orderedLengthColumns[i], isOdfSegment: false,
+    }));
+  }
 
   const pairFrom = (
     cableNoIndex: number,
@@ -291,11 +448,7 @@ function findOdfSegmentCableNoColumns(
 }
 
 function findLengthColumns(headers: ExcelRow): number[] {
-  const columns = findColumns(headers, headerLower => (
-    headerLower.includes('线长')
-    || headerLower.includes('长度')
-    || headerLower.includes('length')
-  ));
+  const columns = findColumns(headers, isLength);
 
   return columns.sort((first, second) => {
     const firstPriority = getLengthColumnPriority(headers[first]);
@@ -304,8 +457,14 @@ function findLengthColumns(headers: ExcelRow): number[] {
   });
 }
 
+export function isCreationDate(value: unknown): boolean {
+  return /^(?:(?:表单|工单|订单|项目)?创建(?:日期|时间)|creat(?:ed|ion)(?:date|time|datetime))$/.test(headerKey(value));
+}
+
 function findDateTimeColumn(headers: ExcelRow): number {
-  return findColumn(headers, headerLower => (
+  const test = findColumn(headers, h => /^(?:测试日期|测试时间|测试日期及时间|testdate|testtime|testdatetime)$/.test(headerKey(h)));
+  if (test >= 0) return test;
+  return findColumn(headers, headerLower => !isCreationDate(headerLower) && (
     headerLower.includes('date & time')
     || headerLower.includes('datetime')
     || headerLower === 'date'
@@ -358,10 +517,11 @@ export function detectVerticalColumns(rows: ExcelRow[]): VerticalColumnProfile |
   let bestProfile: VerticalColumnProfile | null = null;
   let bestScore = -1;
 
-  for (let headerRowIndex = 0; headerRowIndex < Math.min(rows.length, 12); headerRowIndex++) {
-    const headers = rows[headerRowIndex] || [];
+  const band = headerBand(rows);
+  for (let headerRowIndex = 0; headerRowIndex < Math.min(rows.length, 30); headerRowIndex++) {
+    const headers = headerRowIndex === band?.end ? band.headers : rows[headerRowIndex] || [];
     const cableTypeCol = findCableTypeColumn(headers);
-    if (cableTypeCol < 0) continue;
+    if (cableTypeCol < 0 || (band && headerRowIndex < band.end)) continue;
 
     const qtyCol = findQtyColumn(headers);
     const lengthCols = findLengthColumns(headers);
@@ -403,34 +563,24 @@ export function detectVerticalColumns(rows: ExcelRow[]): VerticalColumnProfile |
   return bestProfile;
 }
 
-export function readNumber(row: ExcelRow, column: number): number | null {
-  const raw = normalizeCell(row[column]);
-  if (!raw) return null;
-
-  const value = Number.parseFloat(raw);
-  return Number.isFinite(value) ? value : null;
+// Keep quantities, lengths and timestamps typed. Only identifiers use Excel's displayed text.
+export function displayIdentifiers(
+  worksheet: XLSX.WorkSheet, row: ExcelRow, rowNumber: number,
+  firstColumn: number, columns: number[],
+): ExcelRow {
+  let result = row;
+  for (const index of columns) {
+    if (index < 0 || typeof row[index] !== 'number') continue;
+    const cell = worksheet[XLSX.utils.encode_cell({ r: rowNumber - 1, c: firstColumn + index })];
+    if (!cell?.w?.trim()) continue;
+    if (result === row) result = row.slice();
+    result[index] = cell.w;
+  }
+  return result;
 }
 
-export function readLength(
-  row: ExcelRow,
-  lengthColumns: number[],
-  mode: LengthMode = 'firstNumeric',
-): number {
-  if (mode === 'sumFirstTwoPlus50') {
-    const values = lengthColumns.slice(0, 2).map(column => readNumber(row, column));
-    const numericValues = values.filter((value): value is number => value !== null);
-
-    if (numericValues.length > 0) {
-      return numericValues.reduce((sum, value) => sum + value, 0) + 50;
-    }
-  }
-
-  for (const column of lengthColumns) {
-    const value = readNumber(row, column);
-    if (value !== null) return value;
-  }
-
-  return 0;
+export function isVerticalCablingSheetName(sheetName: string): boolean {
+  return /verticalcabling|垂直布线|竖向布线/.test(headerKey(sheetName));
 }
 
 function combineColumnNames(headers: ExcelRow, columns: number[]): string | null {
@@ -459,7 +609,7 @@ export function isYYBXWorkbook(context: WorkbookContext): boolean {
 }
 
 export function isWorkloadSheet(sheetName: string): boolean {
-  return sheetName.toLowerCase().includes('workload');
+  return headerKey(sheetName).includes('workload');
 }
 
 export function isBeforeWorkloadSheet(
@@ -523,10 +673,44 @@ function inferCableNoColumnAfterType(
     rowIndex < Math.min(rows.length, startRow + 80);
     rowIndex++
   ) {
-    if (readNumber(rows[rowIndex] || [], candidateColumn) !== null) numericValues++;
+    if (/^\d/.test(normalizeCell(rows[rowIndex]?.[candidateColumn]))) numericValues++;
   }
 
   return numericValues > 0 ? candidateColumn : -1;
+}
+
+// In older fibre tables "Cable Type" is the medium, while separate endpoint
+// columns specify the connector. Do not infer LC/MPO from a medium alone.
+export function readCableType(row: ExcelRow, type: number, connectors: number[]): string {
+  const value = normalizeCell(row[type]);
+  if (!/^(?:单模|多模|single[- ]?mode|multi[- ]?mode|sm|mm)$/i.test(value)) return value;
+  const nonempty = connectors.map(c => normalizeCell(row[c]).toUpperCase()).filter(Boolean);
+  if (!nonempty.length || !nonempty.every(v => /^(?:LC|MPO)$/.test(v) && v === nonempty[0])) {
+    return value;
+  }
+  return value + ' ' + nonempty[0];
+}
+
+// Distinguish an explicitly documented, single-sided patch list from a
+// broken two-sided ODF layout. Neither a lone ODF heading nor a spare
+// length without its own ID qualifies, even when the sheet has stickers.
+function isSinglePatchList(headers: ExcelRow, data: ExcelRow[], labels: number[],
+  wire: number, length: number, matches: (row: ExcelRow) => boolean): boolean {
+  const keys = headers.map(headerKey);
+  const odf = keys.filter(k => /^[abz]端?odf设备$/.test(k));
+  if (odf.length !== 1 || !labels.length || /总长|总体|total|overall/.test(keys[length])) return false;
+  const side = odf[0][0];
+  const required = [/^a端?设备(?:名称)?$/, /^a端?端口(?:名称)?$/, /^[bz]端?设备(?:名称)?$/,
+    /^[bz]端?端口(?:名称)?$/, /^路由$/].map(pattern => keys.findIndex(k => pattern.test(k)));
+  for (const field of ['设备','位置','端口']) {
+    required.push(keys.findIndex(k => k === side + 'odf' + field || k === side + '端odf' + field));
+  }
+  if (required.includes(-1)) return false;
+  const remote = keys.flatMap((k,i) => k.includes('odf') && !k.startsWith(side) ? [i] : []);
+  return data.every(row => !matches(row) || (
+    [...required, wire, length].every(c => normalizeCell(row[c]))
+    && labels.some(c => normalizeCell(row[c])) && !remote.some(c => normalizeCell(row[c]))
+  ));
 }
 
 export function detectSheetColumns(
@@ -535,28 +719,13 @@ export function detectSheetColumns(
   typeMatcher: (value: unknown) => boolean,
   options: SheetColumnDetectionOptions = {},
 ): SheetColumnProfile | null {
-  const headerRows = rows.slice(0, Math.min(rows.length, 3));
-  const firstHeaders = headerRows[0] || [];
-  const dataHeaderRowIndex = headerRows.reduce<number>((selectedIndex, headers, index) => (
-    findCableNoColumn(headers) >= 0 || findLengthColumns(headers).length > 0
-      ? index
-      : selectedIndex
-  ), -1);
-  const cableTypeHeaderRowIndex = headerRows.findIndex(
-    headers => findCableTypeColumn(headers) >= 0,
-  );
-  const headerRowCount = Math.max(dataHeaderRowIndex, cableTypeHeaderRowIndex) + 1;
-  const primaryHeaders = dataHeaderRowIndex >= 0
-    ? headerRows[dataHeaderRowIndex]
-    : firstHeaders;
-  const hasDataHeaders = dataHeaderRowIndex >= 0
-    || headerRows.some(hasCableDataHeaders);
-
-  if (!hasDataHeaders) return null;
-
-  let cableTypeCol = cableTypeHeaderRowIndex >= 0
-    ? findCableTypeColumn(headerRows[cableTypeHeaderRowIndex])
-    : -1;
+  const band = headerBand(rows);
+  if (!band || !hasCableDataHeaders(band.headers)) return null;
+  const { headers: primaryHeaders } = band;
+  const headerRows = rows.slice(band.start, band.end + 1);
+  const firstHeaders = headerRows[0];
+  const headerRowCount = band.end + 1;
+  let cableTypeCol = findCableTypeColumn(primaryHeaders);
   let inferredCableTypeColumn = false;
 
   if (cableTypeCol === -1) {
@@ -566,8 +735,13 @@ export function detectSheetColumns(
 
   if (cableTypeCol === -1) return null;
 
-  const explicitCableNoColumn = findCableNoColumn(primaryHeaders);
-  const explicitCableNoColumns = findCableNoColumns(primaryHeaders);
+  const explicitCableNoColumns = findCableNoColumns(primaryHeaders).filter(column => {
+    // Older exports include optional, never populated inventory columns.
+    // Preserve existing numbering only when the entire optional field is blank.
+    if (!/^(?:cableid|线缆编号|线材编号|linkid)$/.test(headerKey(primaryHeaders[column]))) return true;
+    return rows.some((row, i) => i >= headerRowCount && normalizeCell(row[column]));
+  });
+  const explicitCableNoColumn = explicitCableNoColumns[0] ?? -1;
   const inferredCableNoColumn = inferredCableTypeColumn
     ? inferCableNoColumnAfterType(rows, primaryHeaders, cableTypeCol, headerRowCount)
     : -1;
@@ -582,6 +756,20 @@ export function detectSheetColumns(
       ? [inferredCableNoColumn]
       : [];
   const lengthCols = findLengthColumns(primaryHeaders);
+  const revisedTypeCol = findColumn(primaryHeaders, isRevisedType);
+  // Some older link lists have no wire-ID column. They qualify for the
+  // existing sequence rule only when individual links can be distinguished.
+  const endpointCols = [/^a端?位置$/, /^a端?端口$/, /^[bz]端?位置$/, /^[bz]端?端口$/]
+    .map(pattern => findColumn(primaryHeaders, v => pattern.test(headerKey(v))));
+  const orderCol = findColumn(primaryHeaders, v => headerKey(v) === '布线编号');
+  const automaticEndpoints = !cableNoCols.length && lengthCols.length === 1
+    && endpointCols.every(c => c >= 0)
+    && (orderCol < 0 || !rows.some((row, i) => i >= headerRowCount && normalizeCell(row[orderCol])))
+    ? endpointCols : [];
+  const connectorCols = (cableNoCols.length || automaticEndpoints.length) && lengthCols.length
+    ? findColumns(primaryHeaders, value => /(?:接口类型|interfacetype|connectortype)$/.test(headerKey(value)))
+      .filter(c => c !== cableTypeCol)
+    : [];
   const primaryDateTimeColumn = findDateTimeColumn(primaryHeaders);
   const dateTimeCol = primaryDateTimeColumn >= 0
     ? primaryDateTimeColumn
@@ -590,34 +778,57 @@ export function detectSheetColumns(
     ), -1);
   const sourceLabelCols = [...new Set(headerRows.flatMap(findSourceLabelColumns))];
 
-  const isCrossSheet = sheetName.toLowerCase().includes('cross');
-  const structuralHeaders = headerRows.slice(0, headerRowCount).flat();
+  const isCrossSheet = /cross|交叉布线|过配线架|过\s*odf/i.test(sheetName);
+  const structuralHeaders = headerRows.flat();
   const hasOdfColumns = structuralHeaders
-    .some(header => normalizeLower(header).includes('odf'));
-  const isOdfPath = options.expandOdfSegments === true
-    && (isCrossSheet || hasOdfColumns);
+    .some(header => /odf/i.test(normalizeCell(header))
+      && !/^odf\d*[-_.]\w+[-_.]\w+/i.test(normalizeCell(header)));
+  const isOdfPath = (options.expandOdfSegments === true
+    || (options.expandOdfSegments === 'paired' && cableNoCols.length > 1 && lengthCols.length > 1))
+    && (isCrossSheet || hasOdfColumns || /(?:^|[ _-])ODF(?:$|[ _-])/i.test(sheetName) && cableNoCols.length > 1);
+  // An ODF group banner may cover the whole route. Only the leaf label
+  // row establishes whether the final number is a redundant route total.
+  const labelHeaders = [...headerRows].reverse().find(row =>
+    cableNoCols.length > 0 && cableNoCols.every(column => isCableNo(row[column])));
   const odfSegmentCableNoCols = isOdfPath && hasOdfColumns
-    ? findOdfSegmentCableNoColumns(primaryHeaders, cableNoCols)
+    ? findOdfSegmentCableNoColumns(labelHeaders ?? primaryHeaders, cableNoCols)
     : [];
   const hasSegmentStructure = cableNoCols.length > 1 || lengthCols.length > 1;
   const hasMatchingCableNumberRows = rows
     .slice(headerRowCount)
     .some(row => (
-      typeMatcher(row[cableTypeCol])
+      typeMatcher(readCableType(row, linkTypeColumn(row, cableTypeCol, revisedTypeCol), connectorCols))
       && cableNoCols.some(column => normalizeCell(row[column]))
     ));
+  // Some bridge layouts reserve both a spare measurement and a blank
+  // end-to-end ID. Only discard the two *whole* unused columns together.
+  // Never take a measurement from a different segment on a sparse row.
+  const used = (column: number) => rows.some((row, i) => i >= headerRowCount && normalizeCell(row[column]));
+  const bridge = cableNoCols.length - 2;
+  const spare = isOdfPath && bridge >= 2 && lengthCols.length === cableNoCols.length
+    && cableNoCols[bridge + 1] > cableTypeCol && cableNoCols[bridge] < cableTypeCol
+    && lengthCols[bridge + 1] === cableNoCols[bridge] + 1
+    && lengthCols[bridge] < cableNoCols[bridge]
+    && used(cableNoCols[bridge]) && used(lengthCols[bridge + 1])
+    && !used(cableNoCols[bridge + 1]) && !used(lengthCols[bridge]);
   const cableSegmentColumns = isOdfPath
-    ? pairCableSegmentColumns(primaryHeaders, cableNoCols, lengthCols).map(segment => ({
+    ? pairCableSegmentColumns(primaryHeaders, spare ? cableNoCols.slice(0, -1) : cableNoCols,
+      spare ? lengthCols.filter((_, n) => n !== bridge) : lengthCols).map(segment => ({
         ...segment,
         isOdfSegment: odfSegmentCableNoCols.includes(segment.cableNoColumn),
       }))
     : [];
   const hasCompleteSegmentColumns = cableSegmentColumns.length >= 2;
+  const singlePatch = isOdfPath && hasMatchingCableNumberRows && !isCrossSheet
+    && cableNoCols.length === 1 && lengthCols.length === 1
+    && isSinglePatchList(primaryHeaders, rows.slice(headerRowCount), sourceLabelCols,
+      cableNoCols[0], lengthCols[0], row =>
+        typeMatcher(readCableType(row, linkTypeColumn(row, cableTypeCol, revisedTypeCol), connectorCols)));
   if (
     isOdfPath
     && hasMatchingCableNumberRows
     && (hasOdfColumns || hasSegmentStructure)
-    && !hasCompleteSegmentColumns
+    && !hasCompleteSegmentColumns && !singlePatch
   ) {
     throw new ImportExcelError(
       'ODF_SEGMENT_COLUMNS_INVALID',
@@ -630,16 +841,38 @@ export function detectSheetColumns(
     ? 'expandSegments'
     : 'firstNonEmpty';
   const shouldSumSegmentLengths = !hasCompleteSegmentColumns
-    && (isCrossSheet || headerRowCount > 1);
+    && (isCrossSheet || (
+      (band.end > band.start || hasOdfColumns && band.end > 0)
+      && headerRows.some(row => findLengthColumns(row).length >= 2)
+    ));
   const lengthMode: LengthMode = shouldSumSegmentLengths && lengthCols.length >= 2
     ? 'sumFirstTwoPlus50'
     : 'firstNumeric';
+  const directColumn = cableNoCols.length === 0 && lengthMode === 'sumFirstTwoPlus50'
+    && lengthCols.length === 2 && lengthCols[1] < cableTypeCol
+    && headerRows.some(row => isCableType(row[cableTypeCol])
+      && findQtyColumn([row[cableTypeCol + 1]]) === 0
+      && /^(?:长度|线长|length)(?:m|cm|mm|米)?$/.test(headerKey(row[cableTypeCol + 2])))
+    ? cableTypeCol + 2 : -1;
+  if (directColumn >= 0) {
+    primaryHeaders[directColumn] = headerRows.find(row => isLength(row[directColumn]))?.[directColumn];
+  }
+  const separateTerminal = cableSegmentColumns.length >= 5
+    && primaryHeaders.filter(h => /odf位置/.test(headerKey(h))).length >= 4
+    && headerKey(primaryHeaders[cableTypeCol + 1]) === '路由';
   const lengthName = combineColumnNames(primaryHeaders, lengthCols);
   const cableNoName = combineColumnNames(primaryHeaders, cableNoCols);
 
   return {
     headerRowCount,
+    headers: primaryHeaders,
     cableTypeCol,
+    revisedTypeCol,
+    connectorCols,
+    automaticEndpoints,
+    directColumn,
+    separateTerminal,
+    singlePatch,
     cableNoCol,
     cableNoCols,
     cableNoMode,
@@ -686,13 +919,17 @@ export function readCableNo(
 
 export type CableSegment = {
   cableNumber: string;
-  length: number | null;
+  lengthColumn: number | null;
   expansionIndex: number;
 };
 
 export function readCableSegments(
   row: ExcelRow,
   columns: CableSegmentColumns[],
+  typeColumn = -1,
+  labelColumns: number[] = [],
+  separateTerminal = false,
+  headers: ExcelRow = [],
 ): CableSegment[] {
   const populatedOdfSegments = columns.filter(({ cableNoColumn, isOdfSegment }) => (
     isOdfSegment && normalizeCell(row[cableNoColumn])
@@ -701,15 +938,30 @@ export function readCableSegments(
     ...segment,
     expansionIndex,
   }));
-  const selectedColumns = populatedOdfSegments.length >= 2
-    ? expandedColumns.filter(segment => segment.isOdfSegment)
+  // A sticker may confirm a wire identity. Its descriptive text never
+  // supplies the measured length. Match the entire ID, including zeroes.
+  const stickers = new Set(labelColumns.flatMap(column =>
+    normalizeCell(row[column]).match(/(?:^|\s)#[\w.-]+(?=\s|$)/g)?.map(s => s.trim()) ?? []));
+  const ids = columns.map(c => normalizeCell(row[c.cableNoColumn])).filter(Boolean);
+  const perLink = ids.length >= 3 && new Set(ids).size === ids.length
+    && (ids.every(id => stickers.has(id)) || (separateTerminal && ids.length === columns.length));
+  const selectedColumns = populatedOdfSegments.length >= 2 && !perLink
+    ? expandedColumns.filter(segment => segment.isOdfSegment
+      // Intermediate hops may be more than eight columns from the last ODF
+      // heading. Retain their own paired IDs before the end-to-end fields.
+      || (segment.cableNoColumn < typeColumn && segment.lengthColumn !== null
+        && segment.lengthColumn < typeColumn))
     : expandedColumns;
 
-  return selectedColumns.map(({ cableNoColumn, lengthColumn, expansionIndex }) => ({
-    cableNumber: normalizeCell(row[cableNoColumn]),
-    length: lengthColumn === null ? null : readNumber(row, lengthColumn),
-    expansionIndex,
-  }));
+  return selectedColumns.map(({ cableNoColumn, lengthColumn, expansionIndex }) => {
+    const revised = lengthColumn !== null && isLengthRevision(headers, lengthColumn + 1)
+      && normalizeCell(row[lengthColumn + 1]);
+    return {
+      cableNumber: normalizeCell(row[cableNoColumn]),
+      lengthColumn: revised && lengthColumn !== null ? lengthColumn + 1 : lengthColumn,
+      expansionIndex,
+    };
+  });
 }
 
 function formatDateTime(date: Date): string {

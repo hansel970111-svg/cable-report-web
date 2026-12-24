@@ -59,7 +59,7 @@ export function readWorkbook(
   }
 
   try {
-    const workbook = XLSX.read(input.bytes, { type: 'array', cellDates: true });
+    const workbook = XLSX.read(input.bytes, { type: 'array', cellDates: true, cellNF: true, bookVBA: false, cellHTML: false });
     return {
       workbook,
       fileName: input.fileName,

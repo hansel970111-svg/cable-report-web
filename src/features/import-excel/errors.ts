@@ -1,14 +1,19 @@
+import type { ImportIntegrity } from './contracts';
+
 export type ImportExcelErrorCode =
+  | 'LENGTH_MISSING' | 'LENGTH_INVALID' | 'LENGTH_AMBIGUOUS'
   | 'UNSUPPORTED_EXCEL_FILE'
   | 'EXCEL_FILE_TOO_LARGE'
   | 'EXCEL_SHEET_TOO_LARGE'
   | 'EXCEL_PARSE_FAILED'
   | 'NO_MATCHING_ROWS'
+  | 'ROW_EVIDENCE_CONFLICT'
   | 'ODF_SEGMENT_COLUMNS_INVALID'
   | 'QTY_LIMIT_EXCEEDED'
   | 'RECORD_LIMIT_EXCEEDED';
 
 export type ImportExcelApiFailure = {
+  integrity?: ImportIntegrity;
   status: 400 | 413;
   code: ImportExcelErrorCode;
   message: string;
@@ -22,6 +27,9 @@ const PUBLIC_ERRORS: Readonly<Record<ImportExcelErrorCode, {
   retryable: false;
   field?: string;
 }>> = Object.freeze({
+  LENGTH_MISSING: { status: 400, message: '缺少长度，请填写有效长度。', retryable: false, field: 'length' },
+  LENGTH_INVALID: { status: 400, message: '长度或单位无效，请填写能以 0.1 米精度显示的正值。', retryable: false, field: 'length' },
+  LENGTH_AMBIGUOUS: { status: 400, message: '长度数值、区间或单位有歧义，请核对后填写唯一的长度和单位。', retryable: false, field: 'length' },
   UNSUPPORTED_EXCEL_FILE: {
     status: 400,
     message: '仅支持有效的 .xls 或 .xlsx Excel 文件。',
@@ -45,6 +53,11 @@ const PUBLIC_ERRORS: Readonly<Record<ImportExcelErrorCode, {
     message: 'Excel 文件解析失败。',
     retryable: false,
     field: 'file',
+  },
+  ROW_EVIDENCE_CONFLICT: {
+    status: 400,
+    message: '线路或机柜依据不完整或有冲突，请按导入核对中的位置确认原始记录。',
+    retryable: false, field: 'file',
   },
   NO_MATCHING_ROWS: {
     status: 400,
@@ -72,11 +85,14 @@ const PUBLIC_ERRORS: Readonly<Record<ImportExcelErrorCode, {
 });
 
 export class ImportExcelError extends Error {
+  integrity?: ImportIntegrity;
+
   constructor(
     readonly code: ImportExcelErrorCode,
     message: string,
     readonly retryable: boolean,
     readonly field?: string,
+    readonly location?: string,
   ) {
     super(message);
     this.name = 'ImportExcelError';
@@ -89,8 +105,9 @@ export function toImportExcelApiFailure(
   const definition = PUBLIC_ERRORS[error.code];
   return {
     status: definition.status,
+    ...(error.integrity ? { integrity: error.integrity } : {}),
     code: error.code,
-    message: definition.message,
+    message: error.location ? error.location + ' ' + definition.message : definition.message,
     retryable: definition.retryable,
     ...(definition.field ? { field: definition.field } : {}),
   };

@@ -38,13 +38,18 @@ export type ImportExcelPresenter = {
 
 const STABLE_PRESENTER: ImportExcelPresenter = {
   success: result => Response.json({ data: result }),
-  failure: failure => apiError(
-    failure.status,
-    failure.code,
-    failure.message,
-    failure.retryable,
-    failure.field,
-  ),
+  failure: failure => 'integrity' in failure && failure.integrity
+    ? Response.json({ error: {
+      code: failure.code, message: failure.message, retryable: failure.retryable,
+      field: failure.field, integrity: failure.integrity,
+    } }, { status: failure.status })
+    : apiError(
+      failure.status,
+      failure.code,
+      failure.message,
+      failure.retryable,
+      failure.field,
+    ),
 };
 
 const FILE_REQUIRED: ImportExcelHandlerFailure = {
@@ -155,6 +160,7 @@ export function createImportExcelPresenterHandler(
       }
 
       const result = deps.importExcel({
+        ...(request.headers.get('x-carege-integrity') === '1' ? { includeIntegrity: true } : {}),
         fileName: file.name,
         mimeType: file.type,
         bytes: new Uint8Array(await file.arrayBuffer()),

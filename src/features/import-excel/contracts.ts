@@ -9,15 +9,35 @@ export const IMPORT_LIMITS = {
 } as const;
 
 export type ExcelFileInput = {
+  includeIntegrity?: boolean;
   fileName: string;
   mimeType: string;
   bytes: Uint8Array;
 };
 
+export type ImportSheetCheck = {
+  sheetName: string;
+  recognized: number;
+  expanded: number;
+  imported: number;
+  unmatched: number;
+  skipped: number;
+  /** Verified projections of a record already accounted for elsewhere. */
+  linked?: number;
+  /** Optional ODF slots with neither a number nor a length. */
+  inactive?: number;
+  issues: { row: number | null; column?: string; segment?: number; reason: string }[];
+  omitted: number;
+};
+
+export type ImportIntegrity = { sheets: ImportSheetCheck[] };
+
 export type ImportExcelResult = {
   rows: CableImportRow[];
   metadata: {
+    integrity?: ImportIntegrity;
     sheetNames: string[];
+    lengthWarnings?: string[];
     detectedColumns: Readonly<Record<string, string | null>>;
     rule: ImportRule;
   };
@@ -30,6 +50,7 @@ export type ImportLimits = {
 };
 
 export type WorkbookContext = {
+  integrity?: ImportIntegrity;
   workbook: XLSX.WorkBook;
   fileName: string;
   sheetNames: readonly string[];

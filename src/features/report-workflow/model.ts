@@ -1,4 +1,5 @@
 import type { CableType, ReportDraft } from '@/domain/report/model';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 
 export type WorkflowSelection = {
   file: File | null;
@@ -22,6 +23,7 @@ export type WorkflowState =
   | {
       status: 'error';
       phase: 'import' | 'generate' | 'save';
+      integrity?: ImportIntegrity;
       message: string;
       retryable: boolean;
     };
@@ -31,6 +33,7 @@ export type WorkflowModel = {
   selection: WorkflowSelection;
   state: WorkflowState;
   recoverableDraft: ReportDraft | null;
+  draftIntegrity?: ImportIntegrity;
   announcement: string | null;
 };
 
@@ -57,12 +60,15 @@ export type WorkflowAction =
   | { type: 'import/started'; requestId: string; revision: number }
   | {
       type: 'import/succeeded';
+      integrity?: ImportIntegrity;
+      lengthWarnings?: string[];
       requestId: string;
       revision: number;
       draft: ReportDraft;
     }
   | {
       type: 'import/failed';
+      integrity?: ImportIntegrity;
       requestId: string;
       revision: number;
       message: string;

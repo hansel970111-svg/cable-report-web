@@ -20,6 +20,7 @@ import {
   type RandomSource,
 } from '@/domain/report/random-source';
 import { generateWorkingTimes } from '@/domain/report/time-sequence';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 import type { WorkflowAction, WorkflowModel, WorkflowSelection } from './model';
 import {
   createInitialWorkflowModel,
@@ -83,6 +84,7 @@ type GeneratedPdfCache = {
 };
 
 type PublicFailure = {
+  integrity?: ImportIntegrity;
   message: string;
   retryable: boolean;
 };
@@ -118,12 +120,13 @@ function publicFailure(
   defaultRetryable = true,
 ): PublicFailure {
   if (typeof error === 'object' && error !== null) {
-    const candidate = error as { message?: unknown; retryable?: unknown };
+    const candidate = error as Partial<PublicFailure>;
     if (typeof candidate.message === 'string'
         && candidate.message.trim().length > 0
         && typeof candidate.retryable === 'boolean') {
       return {
         message: candidate.message,
+        integrity: candidate.integrity,
         retryable: candidate.retryable,
       };
     }
@@ -383,6 +386,7 @@ export function useReportWorkflow(
       )) return;
 
       const records = mapImportedRows(result.rows, {
+        verticalLabelFormat: 'full',
         cableType: selection.cableType,
         startingDateTime: selection.startingDateTime,
         random,
@@ -396,6 +400,8 @@ export function useReportWorkflow(
 
       dispatch({
         type: 'import/succeeded',
+        integrity: result.metadata.integrity,
+        lengthWarnings: result.metadata.lengthWarnings,
         requestId,
         revision: operation.revision,
         draft: {
@@ -423,6 +429,7 @@ export function useReportWorkflow(
       const failure = publicFailure(error, 'Excel 导入失败，请重试。');
       dispatch({
         type: 'import/failed',
+        integrity: failure.integrity,
         requestId,
         revision: operation.revision,
         message: failure.message,

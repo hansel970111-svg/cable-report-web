@@ -3,6 +3,7 @@ import {
   buildLimit,
   cableNumberFromCableLabel,
   isYellowCat5eType,
+  type VerticalLabelFormat,
 } from './cable-rules';
 import type { CableImportRow, CableRecord, CableType } from './model';
 import type { RandomSource } from './random-source';
@@ -12,6 +13,7 @@ export type RecordIdFactory = (row: CableImportRow, index: number) => string;
 
 export type MapImportedRowsOptions = {
   cableType: CableType;
+  verticalLabelFormat?: VerticalLabelFormat;
   startingDateTime: string;
   random: RandomSource;
   idFactory: RecordIdFactory;
@@ -47,7 +49,7 @@ export function mapImportedRows(
     const length = Number((baseLength * (0.97 + options.random.next() * 0.06)).toFixed(1));
     const highMargin = options.random.next() < 0.8;
     const nextMargin = Number(((highMargin ? 11 : 9) + options.random.next() * 2).toFixed(1));
-    const cableLabel = buildCableLabel(row, options.cableType);
+    const cableLabel = buildCableLabel(row, options.cableType, options.verticalLabelFormat);
     const cableNumber = options.cableType === 'Cat 5e'
       || options.cableType === 'Cat 5e (Vertical Cabling)'
       ? cableNumberFromCableLabel(cableLabel, options.cableType)

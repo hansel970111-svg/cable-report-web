@@ -38,6 +38,6 @@ export const mpoStrategy = defineStrategy('MPO', (context, limits) => {
     typeMatcher: matchesMpoCableType,
     generatedCableNo: sequence => `MPO ${sequence}`,
     bandwidth: extractBandwidth,
-    requirePositiveLength: true,
+    expandOdfSegments: 'paired',
   });
 });

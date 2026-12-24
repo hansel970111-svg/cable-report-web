@@ -337,10 +337,14 @@ function handleImportSucceeded(
     records: action.draft.records.map(record => ({ ...record })),
   });
   draft.cableType = model.selection.cableType;
+  // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
+  const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
   return toReadyModel(
-    model,
+    { ...model, draftIntegrity: action.integrity },
     draft,
-    `已导入 ${draft.records.length} 条记录。`,
+    `已导入 ${draft.records.length} 条记录。` + (warnings?.length
+      ? `另有 ${warnings.length} 段因长度问题未导入。${warnings.slice(0, 3).join(' ')}`
+      : ''),
   );
 }
 
@@ -438,6 +442,7 @@ export function workflowReducer(
         state: {
           status: 'error',
           phase: 'import',
+          integrity: action.integrity,
           message: action.message,
           retryable: action.retryable,
         },

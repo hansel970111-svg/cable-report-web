@@ -45,12 +45,47 @@ describe('VirtualRecordTable', () => {
     const firstLabel = screen.getByLabelText('第 1 条 Cable Label');
     expect(firstLabel).toHaveValue('#1');
     expect(firstLabel).toBeRequired();
-    expect(firstLabel).toHaveAttribute('maxlength', '13');
+    // Native maxlength silently drops a pasted suffix before validation.
+    expect(firstLabel).not.toHaveAttribute('maxlength');
     expect(firstLabel).toHaveAttribute('aria-invalid', 'false');
     expect(screen.getByRole('button', { name: '删除线缆 #1' })).toBeEnabled();
     expect(container.querySelector('[data-record-id="record-1"]'))
       .toHaveAttribute('aria-rowindex', '2');
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('preserves a full pasted label and reports overflow without truncating the draft', async () => {
+    const user = userEvent.setup();
+    const label = '#00001234-R03_0001/07(console)';
+    const records = [{ ...makeRecord(0), cableLabel: label }];
+    const draftStore = createRecordDraftStore(records);
+    const props = { records, draftStore, onDelete: vi.fn() };
+    const { rerender } = render(<VirtualRecordTable {...props} editing={false} />);
+    expect(screen.getByText(label)).toHaveAttribute('title', label);
+    rerender(<VirtualRecordTable {...props} editing />);
+    const input = screen.getByLabelText('第 1 条 Cable Label');
+    expect(input).toHaveValue(label);
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+
+    for (const [value, message] of [
+      ['#' + '0'.repeat(65), '不能超过 65 个字符'],
+      ['#' + 'W'.repeat(39), '过宽'],
+    ]) {
+      await user.clear(input);
+      await user.paste(value);
+      expect(input).toHaveValue(value);
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(draftStore.snapshot().get('record-1')).toBe(value);
+    }
+
+    const exact = '#' + '0'.repeat(55) + '(console)';
+    await user.clear(input);
+    await user.paste(exact);
+    expect(input).toHaveValue(exact);
+    expect(draftStore.snapshot().get('record-1')).toBe(exact);
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('updates only the edited draft and deletes by stable record ID', async () => {

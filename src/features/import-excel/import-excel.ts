@@ -6,6 +6,7 @@ import {
   type ImportLimits,
 } from './contracts';
 import { ImportExcelError } from './errors';
+import { createCheck } from './integrity';
 import { cat5eOobStrategy } from './strategies/cat5e-oob';
 import { lcStrategy } from './strategies/lc';
 import { mpoStrategy } from './strategies/mpo';
@@ -33,14 +34,22 @@ export function importExcel(
   limits: ImportLimits = IMPORT_LIMITS,
 ): ImportExcelResult {
   const workbook = readWorkbook(input, limits);
-  const extraction = detailedStrategies[cableType].extractWithMetadata(workbook, limits);
-
-  if (extraction.rows.length === 0) {
-    throw new ImportExcelError(
-      'NO_MATCHING_ROWS',
-      `No matching rows were found for ${cableType}.`,
-      false,
-    );
+  if (input.includeIntegrity) {
+    workbook.integrity = { sheets: workbook.sheetNames.map(createCheck) };
+  }
+  let extraction;
+  try {
+    extraction = detailedStrategies[cableType].extractWithMetadata(workbook, limits);
+    if (!extraction.rows.length) {
+      throw new ImportExcelError(
+        'NO_MATCHING_ROWS',
+        `No matching rows were found for ${cableType}.`,
+        false,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ImportExcelError) error.integrity = workbook.integrity;
+    throw error;
   }
 
   const matchedSheetNames = new Set(
@@ -50,10 +59,12 @@ export function importExcel(
   return {
     rows: extraction.rows,
     metadata: {
+      ...(workbook.integrity ? { integrity: workbook.integrity } : {}),
       sheetNames: workbook.workbook.SheetNames.filter(sheetName => (
         matchedSheetNames.has(sheetName)
       )),
       detectedColumns: extraction.detectedColumns,
+      ...(extraction.lengthWarnings ? { lengthWarnings: extraction.lengthWarnings } : {}),
       rule: extraction.rows[0].source.rule,
     },
   };

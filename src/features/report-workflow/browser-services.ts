@@ -1,9 +1,10 @@
 import type { ApiError } from '@/domain/report/model';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 import type { ImportExcelResult } from '@/features/import-excel/import-excel';
 import { desktopFetch, readApiError } from '@/lib/desktop-api';
 import type { ReportWorkflowServices } from './services';
 
-type PublicServiceError = Error & { retryable: boolean };
+type PublicServiceError = Error & { retryable: boolean; integrity?: ImportIntegrity };
 
 function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
@@ -11,9 +12,13 @@ function retryableStatus(status: number): boolean {
 
 async function throwResponseError(response: Response): Promise<never> {
   let message: string | undefined;
+  let integrity: ImportIntegrity | undefined;
   let retryable = retryableStatus(response.status);
   try {
-    const body = await response.clone().json() as Partial<ApiError>;
+    const body = await response.clone().json() as {
+      error?: ApiError['error'] & { integrity?: ImportIntegrity };
+    };
+    integrity = body.error?.integrity;
     if (typeof body.error?.message === 'string' && body.error.message.trim()) {
       message = body.error.message.trim();
     }
@@ -26,6 +31,7 @@ async function throwResponseError(response: Response): Promise<never> {
 
   const error = new Error(message ?? await readApiError(response)) as PublicServiceError;
   error.retryable = retryable;
+  if (integrity) error.integrity = integrity;
   throw error;
 }
 
@@ -57,6 +63,7 @@ export const browserReportServices: ReportWorkflowServices = {
     formData.set('cableType', cableType);
     const response = await desktopFetch('/api/import-excel', {
       method: 'POST',
+      headers: { 'x-carege-integrity': '1' },
       body: formData,
       signal,
     });

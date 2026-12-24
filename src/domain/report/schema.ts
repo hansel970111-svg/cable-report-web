@@ -6,8 +6,8 @@ import { isValidSite, normalizeSite } from './site';
 // These bounds are the empirically verified safe widths of the fixed PDF
 // template fields. Limit is additionally constrained by cable type below.
 export const REPORT_FIELD_LIMITS = Object.freeze({
-  cableLabel: 13,
-  cableNumber: 13,
+  cableLabel: 65,
+  cableNumber: 65,
   site: 18,
   limit: 20,
   length: 99_999.9,
@@ -19,6 +19,29 @@ const HAS_ALPHANUMERIC_PATTERN = /[A-Za-z0-9]/;
 const CABLE_IDENTIFIER_MESSAGE =
   'Cable Label 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + :。';
 
+// The wide PDF layout reserves 202 pt at 5.5 pt minimum. These are the
+// Helvetica advance widths in thousandths of an em (pdf_engine/layout.py).
+// Keep validation deterministic on server, browser and desktop.
+const LABEL_ADVANCES = new Map(
+  ([
+    ['0123456789abdeghnopquL#_', 556], ['cksvxyzJ', 500], ['ftI /.:', 278],
+    ['ijl', 222], ['mM', 833], ['r()-', 333], ['wCDHNRU', 722],
+    ['ABEKPSVXY&', 667], ['FTZ', 611], ['GOQ', 778], ['W', 944], ['+', 584],
+  ] as const).flatMap(([characters, width]) =>
+    [...characters].map(char => [char, width] as const)),
+);
+
+function fitsLabelColumn(value: string): boolean {
+  // LC automatically prepends #. Reserve it here so isolated editor validation
+  // has the same guarantee as a complete draft, even without the cable type.
+  let advance = value.startsWith('#') ? 0 : 556;
+  for (const char of value) {
+    advance += LABEL_ADVANCES.get(char) ?? 0;
+    if (advance * 5.5 > 202_000) return false;
+  }
+  return true;
+}
+
 export const CableLabelSchema = z.string()
   .trim()
   .min(1, 'Cable Label 不能为空。')
@@ -27,7 +50,8 @@ export const CableLabelSchema = z.string()
   .refine(
     value => HAS_ALPHANUMERIC_PATTERN.test(value),
     'Cable Label 至少要包含一个英文字母或数字。',
-  );
+  )
+  .refine(fitsLabelColumn, 'Cable Label 过宽，无法以至少 5.5 磅字号完整排入 PDF，请缩短标签。');
 
 export const CableNumberSchema = z.string()
   .trim()
@@ -89,6 +113,13 @@ export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
   records: z.array(CableRecordSchema).max(10_000, '报告记录不能超过 10000 条。'),
 }).superRefine((draft, context) => {
   draft.records.forEach((record, index) => {
+    if (record.result === 'PASS' && Number(record.length.toFixed(1)) === 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['records', index, 'length'],
+        message: '合格记录的线缆长度不能显示为 0 m。',
+      });
+    }
     let message: string | null = null;
     if (draft.cableType === 'Cat 5e'
         || draft.cableType === 'Cat 5e (Vertical Cabling)') {

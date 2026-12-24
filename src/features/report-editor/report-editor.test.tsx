@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import type { ReportDraft } from '@/domain/report/model';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 import type { ImportExcelResult } from '@/features/import-excel/import-excel';
 import { browserReportServices } from '@/features/report-workflow/browser-services';
 import type { ReportWorkflowServices } from '@/features/report-workflow/services';
@@ -471,5 +472,181 @@ describe('browserReportServices', () => {
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:report');
+  });
+});
+
+describe('Import integrity', () => {
+  type Sheet = ImportIntegrity['sheets'][number];
+  const clean: Sheet = {
+    sheetName: 'OOB', recognized: 1, expanded: 1, imported: 1,
+    unmatched: 0, skipped: 0, issues: [], omitted: 0,
+  };
+
+  function resultWith(...sheets: Sheet[]) {
+    const result = importResult();
+    result.metadata.integrity = { sheets };
+    return result;
+  }
+
+  it('shows per-sheet counts and segment warnings through editing and generation', async () => {
+    const user = userEvent.setup();
+    const result = resultWith({
+      ...clean, recognized: 3, expanded: 2, skipped: 1, unmatched: 1,
+      issues: [{ row: 8, column: 'E', segment: 2, reason: '缺少分段长度。' }],
+    }, {
+      ...clean, sheetName: 'Cross', expanded: 0, imported: 0, unmatched: 1,
+      issues: [{ row: 4, reason: '未匹配所选线缆类型。' }],
+    });
+    result.metadata.lengthWarnings = ['OOB!E8 缺少分段长度。'];
+    const services = makeServices({ importExcel: vi.fn(async () => result) });
+    const { container } = render(<ReportEditor services={services} />);
+    await selectAndImport(user);
+
+    const review = await screen.findByRole('region', { name: '导入核对' });
+    expect(review).toHaveTextContent('部分数据未导入');
+    expect(screen.getByText('已导入 1 条记录。')).toBeVisible();
+    expect(review).toHaveTextContent('不代表仪器实测结果');
+    const first = screen.getByRole('article', { name: 'OOB' });
+    expect(first).toHaveTextContent('识别行3展开数2成功导入1未匹配1跳过1');
+    expect(first).toHaveTextContent('第 8 行 · E 列 · 第 2 段');
+    expect(first).toHaveTextContent('缺少分段长度。');
+    const second = screen.getByRole('article', { name: 'Cross' });
+    expect(second).toHaveTextContent('识别行1展开数0成功导入0未匹配1跳过0');
+    expect(second).toHaveTextContent('第 4 行未匹配所选线缆类型。');
+    expect(await axe(container)).toHaveNoViolations();
+
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    const input = screen.getByLabelText('第 1 条 Cable Label');
+    await user.clear(input);
+    await user.type(input, '#C7');
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+    await user.click(screen.getByRole('button', { name: '生成测试报告' }));
+    expect(await screen.findByText('已保存 report.pdf。')).toBeInTheDocument();
+    expect(services.generateReport).toHaveBeenCalledWith(
+      expect.objectContaining({ records: [expect.objectContaining({ cableLabel: '#C7' })] }),
+      expect.anything(),
+    );
+    expect(vi.mocked(services.generateReport).mock.calls[0][0]).not.toHaveProperty('integrity');
+    expect(review).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('线缆类型'), 'LC');
+    expect(review).not.toBeInTheDocument();
+  });
+
+  it('opts into API failure details, handles sheet-level issues and clears them after retry', async () => {
+    const user = userEvent.setup();
+    const error = {
+      message: '该文件没有可导入的记录。', retryable: true,
+      integrity: { sheets: [{
+        ...clean, sheetName: 'Blank', imported: 0, skipped: 1, omitted: 12,
+        issues: [{ row: null, reason: '找不到线号列。' }],
+      }] },
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ data: resultWith(clean) }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReportEditor services={browserReportServices} />);
+    await selectAndImport(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(error.message);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(init.headers).get('x-carege-integrity')).toBe('1');
+    const failed = screen.getByRole('article', { name: 'Blank' });
+    expect(failed).toHaveTextContent('工作表找不到线号列。');
+    expect(failed).toHaveTextContent('另有 12 条异常明细已省略。');
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByRole('article', { name: 'OOB' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/部分数据未导入|导入中发现异常/)).not.toBeInTheDocument();
+    expect(failed).not.toBeInTheDocument();
+    await user.upload(screen.getByLabelText('Excel 布线表'), excelFile('another.xlsx'));
+    expect(screen.queryByRole('region', { name: '导入核对' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the original file error without inventing a sheet review', async () => {
+    const user = userEvent.setup();
+    const error = { message: 'Excel 文件不能超过 25 MiB。', retryable: false };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error }, { status: 413 })));
+    render(<ReportEditor services={browserReportServices} />);
+    await selectAndImport(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(error.message);
+    expect(screen.queryByRole('region', { name: '导入核对' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a failed reimport separate from the recoverable draft and its review', async () => {
+    const user = userEvent.setup();
+    const importExcel = vi.fn<ReportWorkflowServices['importExcel']>()
+      .mockResolvedValueOnce(resultWith(clean))
+      .mockRejectedValueOnce({
+        message: '重新导入失败。', retryable: false,
+        integrity: { sheets: Array.from({ length: 6 }, (_, index) => ({
+          ...clean, sheetName: 'Bad' + index, imported: 0, skipped: 1,
+        })) },
+      });
+    render(<ReportEditor services={makeServices({ importExcel })} />);
+    await selectAndImport(user);
+    await screen.findByRole('article', { name: 'OOB' });
+    await user.click(screen.getByRole('button', { name: '加载并导入' }));
+    await user.click(await screen.findByRole('button', { name: '工作表下一页' }));
+    expect(screen.getByRole('article', { name: 'Bad5' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: 'OOB' })).not.toBeInTheDocument();
+    expect(screen.getByText('下方预览仍为上次导入的报告。')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.getByRole('article', { name: 'OOB' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: 'Bad5' })).not.toBeInTheDocument();
+  });
+
+  it('hides the previous review during import and ignores a late failure after clearing the file', async () => {
+    const user = userEvent.setup();
+    const pending = deferred<ImportExcelResult>();
+    const importExcel = vi.fn<ReportWorkflowServices['importExcel']>()
+      .mockResolvedValueOnce(resultWith(clean))
+      .mockReturnValueOnce(pending.promise);
+    render(<ReportEditor services={makeServices({ importExcel })} />);
+    await selectAndImport(user);
+    await screen.findByRole('article', { name: 'OOB' });
+    await user.click(screen.getByRole('button', { name: '加载并导入' }));
+    expect(screen.queryByRole('region', { name: '导入核对' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '清除 Excel 文件' }));
+    await act(async () => {
+      pending.reject({ message: '过期的错误', retryable: false, integrity: { sheets: [clean] } });
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '导入核对' })).not.toBeInTheDocument();
+  });
+
+  it('preserves legacy length warnings when structured metadata is absent', async () => {
+    const user = userEvent.setup();
+    const result = importResult();
+    result.metadata.lengthWarnings = ['OOB!E8 缺少分段长度。'];
+    render(<ReportEditor services={makeServices({ importExcel: vi.fn(async () => result) })} />);
+    await selectAndImport(user);
+    expect(await screen.findByText(/另有 1 段因长度问题未导入。OOB!E8/)).toBeVisible();
+  });
+
+  it('bounds rendered sheets and issues while keeping both lists navigable', async () => {
+    const user = userEvent.setup();
+    const sheets = Array.from({ length: 1_000 }, (_, i) => ({
+      ...clean, sheetName: 'Sheet' + i,
+    }));
+    sheets[0].issues = Array.from({ length: 10_000 }, (_, i) => ({
+      row: i + 2, reason: '异常记录 ' + i,
+    }));
+    const services = makeServices({ importExcel: vi.fn(async () => resultWith(...sheets)) });
+    render(<ReportEditor services={services} />);
+    await selectAndImport(user);
+    await screen.findByRole('article', { name: 'Sheet0' });
+    expect(screen.getAllByRole('article')).toHaveLength(5);
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+    await user.click(screen.getByRole('button', { name: 'Sheet0异常明细下一页' }));
+    expect(screen.getByText('异常记录 5')).toBeVisible();
+    expect(screen.queryByText('异常记录 0')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '工作表下一页' }));
+    expect(screen.getByRole('article', { name: 'Sheet5' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: 'Sheet0' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '工作表上一页' }));
+    expect(screen.getByRole('article', { name: 'Sheet0' })).toBeVisible();
   });
 });

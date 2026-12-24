@@ -18,6 +18,7 @@ import type { WorkflowState } from '@/features/report-workflow/model';
 import type { ReportWorkflowServices } from '@/features/report-workflow/services';
 import { useReportWorkflow } from '@/features/report-workflow/use-report-workflow';
 import { APP_VERSION } from '@/lib/app-version';
+import { ImportIntegrityPanel } from './import-integrity-panel';
 import { ImportPanel } from './import-panel';
 import { createRecordDraftStore } from './record-draft-store';
 import { ReportActions } from './report-actions';
@@ -76,8 +77,13 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const draftStore = useMemo(() => createRecordDraftStore(), []);
   const [editing, setEditing] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
-  const draft = visibleDraft(workflow.state, workflow.model.recoverableDraft);
+  const { state } = workflow;
+  const draft = visibleDraft(state, workflow.model.recoverableDraft);
   const records = draft?.records ?? NO_RECORDS;
+  const importFailed = state.status === 'error' && state.phase === 'import';
+  const integrity = importFailed
+    ? state.integrity
+    : draft && workflow.model.draftIntegrity;
   const generationBlockReason = siteValidationMessage(workflow.selection.site) === null
     ? workflow.generationBlockReason
     : null;
@@ -176,6 +182,18 @@ export function ReportEditor({ services }: ReportEditorProps) {
         onDismiss={workflow.cancel}
       />
 
+      {integrity && (
+        <ImportIntegrityPanel
+          key={importFailed ? 'failure' : 'draft'}
+          integrity={integrity}
+          failed={importFailed}
+        />
+      )}
+
+      {importFailed && draft !== null && (
+        <p className="text-sm text-muted-foreground">下方预览仍为上次导入的报告。</p>
+      )}
+
       {draft !== null && (
         <Card className="report-editor-card report-preview-card">
           <CardHeader className="report-preview-header">
@@ -218,7 +236,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
         </Card>
       )}
 
-      {draft === null && workflow.state.status !== 'importing' && (
+      {draft === null && workflow.state.status === 'idle' && (
         <div className="report-welcome-state">
           选择 Excel 布线表并开始导入。
         </div>

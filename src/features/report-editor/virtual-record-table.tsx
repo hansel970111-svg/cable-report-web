@@ -10,10 +10,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Trash2 } from 'lucide-react';
 
 import type { CableRecord } from '@/domain/report/model';
-import {
-  cableLabelValidationMessage,
-  REPORT_FIELD_LIMITS,
-} from '@/domain/report/schema';
+import { cableLabelValidationMessage } from '@/domain/report/schema';
 import type { RecordDraftStore } from './record-draft-store';
 
 export type VirtualRecordTableProps = {
@@ -83,7 +80,10 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               className="record-label-input"
               value={cableLabel}
               required
-              maxLength={REPORT_FIELD_LIMITS.cableLabel}
+              type="text"
+              spellCheck={false}
+              autoCapitalize="off"
+              title={validationMessage ?? cableLabel}
               aria-invalid={validationMessage !== null}
               aria-describedby={validationMessage === null ? undefined : errorId}
               onChange={event => draftStore.set(record.id, event.target.value)}
@@ -95,7 +95,14 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
             )}
           </>
         ) : (
-          <span className="record-label-text">{record.cableLabel}</span>
+          <span
+            className="record-label-text"
+            tabIndex={0}
+            title={record.cableLabel}
+            style={{ display: 'block', overflowX: 'auto', whiteSpace: 'pre' }}
+          >
+            {record.cableLabel}
+          </span>
         )}
       </div>
       <div role="cell" className="record-secondary record-limit">
