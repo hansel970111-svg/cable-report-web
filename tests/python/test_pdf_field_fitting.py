@@ -312,3 +312,67 @@ def test_lc_template_alignment_invariants(tmp_path):
             if abs(rect.x0 - 25.0) < 0.2 and rect.y0 > 150.0
         ]
         assert len(fx_summary_rects) >= 2
+
+
+@pytest.mark.parametrize(
+    ("limit_value", "cable_label", "expected_limit_right"),
+    [
+        ("1000GBASE-SR10", "#M001", 170.0),
+        ("1600GBASE-SR10", "#M002", 170.0),
+        ("400GBASE-DR4", "#M003", 170.0),
+        (
+            "1000GBASE-SR10",
+            "#AAA-AA-AAA-A0-0.AA00-A0-0-A00_0.AA00-AaaaaaaAaaaaaaAaaaaaaa 0/00",
+            310.0,
+        ),
+    ],
+)
+def test_mpo_four_digit_and_arbitrary_limits_render_complete_with_carlito(
+    tmp_path,
+    limit_value,
+    cable_label,
+    expected_limit_right,
+):
+    """Regression for P0-4: 4-digit MPO limits like 1000GBASE-SR10 must never truncate."""
+    output = tmp_path / f"mpo-limit-{limit_value}.pdf"
+    records = [
+        {
+            "id": f"mpo-limit-{idx + 1}",
+            "cable_label": cable_label if idx == 0 else f"#M{idx + 1:03d}",
+            "cable_number": cable_label.lstrip("#") if idx == 0 else f"M{idx + 1:03d}",
+            "limit": limit_value,
+            "result": "PASS",
+            "length": 15.0,
+            "next_margin": 0.0,
+            "date_time": f"30-03-2026 09:16:{idx % 60:02d} AM",
+        }
+        for idx in range(50)
+    ]
+
+    result = edit_report(ROOT / "assets/M138-DE46-P-A-MPO.pdf", output, records, "DE46-M140")
+    assert result.pages == 3
+    assert result.records == 50
+
+    with fitz.open(output) as document:
+        assert document.is_repaired is False
+        # Verify both data pages (page 1 has 48 rows, page 2 has 2 rows)
+        for page_idx, expected_rows in ((0, 48), (1, 2)):
+            page = document[page_idx]
+            spans = _text_spans(page)
+            page_text = page.get_text("text")
+            assert "1000GBASE-SR1\n" not in page_text
+            assert "200GBASE-SR10" not in page_text
+            limit_spans = [span for span in spans if span["text"] == limit_value]
+            assert len(limit_spans) == expected_rows
+            for span in limit_spans:
+                assert "Carlito" in span["font"]
+                assert MIN_READABLE_SIZE <= span["size"] <= 8.0
+                assert span["bbox"][2] <= expected_limit_right
+                # Confirm ink exists at the trailing edge (no clipping/truncation)
+                x0, y0, x1, y1 = span["bbox"]
+                tail = page.get_pixmap(
+                    matrix=fitz.Matrix(4, 4),
+                    colorspace=fitz.csGRAY,
+                    clip=fitz.Rect(x1 - 3.5, y0, x1 + 0.5, y1),
+                )
+                assert min(tail.samples) < 128

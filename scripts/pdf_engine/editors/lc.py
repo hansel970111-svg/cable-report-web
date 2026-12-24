@@ -8,7 +8,7 @@ from typing import Sequence
 
 import fitz
 
-from ..cid import _fix_lc_template_date
+from ..cid import _debug_enabled, _fix_lc_template_date
 from ..layout import (
     _apply_redacts_and_inserts,
     _draw_failed_result_icons,
@@ -24,7 +24,6 @@ from ..layout import (
     _queue_lc_site_update,
     _queue_page_number_update,
     _redraw_lc_data_outline,
-    _replace_template_datetimes,
     _rewrite_lc_datetimes,
     _row_clear_rect,
     save_pdf_compact as _save_pdf_compact,
@@ -87,7 +86,6 @@ def _fill_lc_data_page(page, page_records, site, page_num, wide_labels):
             })
 
     _apply_redacts_and_inserts(page, redacts, inserts)
-    _replace_template_datetimes(page, page_records)
     _rewrite_lc_datetimes(page, rows, page_records)
     _redraw_lc_data_outline(page)
     _draw_failed_result_icons(page, page_records, "lc")
@@ -162,7 +160,6 @@ def _fill_lc_summary_page(page, page_records, all_records, site, page_num, wide_
     redacts.append(fitz.Rect(8.5, data_bottom_y - 0.4, 576.5, 523.5))
 
     _apply_redacts_and_inserts(page, redacts, inserts)
-    _replace_template_datetimes(page, page_records)
     _rewrite_lc_datetimes(page, rows, page_records)
     _redraw_lc_data_outline(page, data_bottom_y)
     _draw_failed_result_icons(page, page_records, "lc")
@@ -197,13 +194,11 @@ def edit_lc_pdf(
         summary_start_idx = min(total_records, data_pages_needed * rows_per_page)
         summary_records = records[summary_start_idx:]
 
-        print("[INFO] : LC", file=sys.stderr)
-        print(f"[INFO] LC rows/page: {rows_per_page}", file=sys.stderr)
-        print(f"[INFO] LC summary rows/page: {summary_rows}", file=sys.stderr)
-        print(
-            f"[INFO] LC data pages needed before summary: {data_pages_needed}",
-            file=sys.stderr,
-        )
+        if _debug_enabled():
+            print(
+                f"[INFO] template=LC rows/page={rows_per_page} summary_rows={summary_rows} data_pages={data_pages_needed}",
+                file=sys.stderr,
+            )
 
         for page_idx in range(data_pages_needed):
             source_page = min(page_idx, template_data_pages - 1)

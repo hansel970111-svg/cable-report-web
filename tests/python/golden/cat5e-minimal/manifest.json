@@ -28,7 +28,7 @@
       "height": 1684,
       "index": 0,
       "mode": "RGB",
-      "sha256": "e63b37651caa0313613f1fef6ce182547e7debd0c82b34ddfa78331d5c44fb96",
+      "sha256": "0dab856cbf9efc1960b9d94e916f4a3266e1dc6a1102172355f05a8723d88566",
       "width": 1190
     },
     {
@@ -55,7 +55,7 @@
       "trapped": ""
     },
     "normalized_text": [
-      "Summary Report\nCable Label\nLimit\nResult Length (m) NEXT\nMargin (dB)\nFactory\nCalibration\nStatus\nDate & Time\nTIA - Cat 5e Channel\nTIA - Cat 5e Channel\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n20\n10\n20.5\n10.2\nPage : 1\n#C001\n#C002\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nSite:  M138-DE46",
+      "Summary Report\nCable Label\nLimit\nResult Length (m) NEXT\nMargin (dB)\nFactory\nCalibration\nStatus\nDate & Time\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nTIA - Cat 5e Channel\n20\n10\nTIA - Cat 5e Channel\n20.5\n10.2\nPage : 1\n#C001\n#C002\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nSite:  M138-DE46",
       "Summary Report\nTotal for Site: M138-DE46\nPass\nFail\nLength (m)\nCopper\n1\n1\n40.5\nTotal for Selected Reports\nPass\nFail\nLength (m)\nCopper\n1\n1\n40.5\nPrinted: <TIMESTAMP>\nSignature:______________________"
     ],
     "page_count": 2
