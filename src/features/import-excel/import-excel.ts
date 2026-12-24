@@ -55,6 +55,9 @@ export function importExcel(
   const matchedSheetNames = new Set(
     extraction.rows.map(row => row.source.sheetName),
   );
+  const repairableLengthCount = extraction.rows.filter(
+    row => row.lengthIssue !== undefined,
+  ).length;
 
   return {
     rows: extraction.rows,
@@ -65,6 +68,7 @@ export function importExcel(
       )),
       detectedColumns: extraction.detectedColumns,
       ...(extraction.lengthWarnings ? { lengthWarnings: extraction.lengthWarnings } : {}),
+      ...(repairableLengthCount > 0 ? { repairableLengthCount } : {}),
       rule: extraction.rows[0].source.rule,
     },
   };

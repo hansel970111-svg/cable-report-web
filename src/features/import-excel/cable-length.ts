@@ -14,10 +14,40 @@ const factors = new Map([
 type Failure = 'LENGTH_MISSING' | 'LENGTH_INVALID' | 'LENGTH_AMBIGUOUS';
 type Reading = { metres: number } | { error: Failure };
 
-function parseTextNumber(text: string): number | Failure {
+export type ParseLengthContext = {
+  decimalSeparator?: '.' | ',' | null;
+};
+
+const MIN_PATCH_CORD_METRES = 0.05;
+
+function parseTextNumber(
+  text: string,
+  explicitUnit: string | undefined,
+  decimalSeparator: '.' | ',' | null | undefined,
+): number | Failure {
   if (/^\d+$/.test(text)) return Number(text);
   // A single separator followed by three digits can denote either grouping or decimals.
-  if (/^[1-9]\d{0,2}[.,]\d{3}$/.test(text)) return 'LENGTH_AMBIGUOUS';
+  // Disambiguate safely only when column conventions or explicit unit context make it clear.
+  if (/^[1-9]\d{0,2}[.,]\d{3}$/.test(text)) {
+    const separator = text.includes('.') ? '.' : ',';
+    if (decimalSeparator && separator === decimalSeparator) {
+      return Number(text.replace(',', '.'));
+    }
+    if (explicitUnit && factors.get(explicitUnit) === 0.001) {
+      // e.g. "1,500 mm" or "2.500 mm" -> 1500 mm (1.5 m), never 0.0015 m
+      return Number(text.replace(/[.,]/g, ''));
+    }
+    if (
+      explicitUnit
+      && factors.get(explicitUnit) === 1
+      && separator === '.'
+      && /^[1-9]\d{1,2}\.\d{3}$/.test(text)
+    ) {
+      // e.g. "12.500 m" or "12.500" in an explicit (m) column -> 12.5 m (not 12.5 km)
+      return Number(text);
+    }
+    return 'LENGTH_AMBIGUOUS';
+  }
   if (/^\d+[.,]\d+$/.test(text)) return Number(text.replace(',', '.'));
   if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) return Number(text.replaceAll(',', ''));
   if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(text)) {
@@ -35,7 +65,12 @@ function headingUnit(header: unknown): string | undefined {
   return match && factors.has(match[1]) ? match[1] : undefined;
 }
 
-export function parseLength(value: unknown, header: unknown = '', otherUnit = ''): Reading {
+export function parseLength(
+  value: unknown,
+  header: unknown = '',
+  otherUnit = '',
+  context?: ParseLengthContext,
+): Reading {
   if (value == null || (typeof value === 'string' && !value.trim())) {
     return { error: 'LENGTH_MISSING' };
   }
@@ -46,7 +81,8 @@ export function parseLength(value: unknown, header: unknown = '', otherUnit = ''
   if (external && headerUnit && factors.get(external) !== factors.get(headerUnit)) {
     return { error: 'LENGTH_AMBIGUOUS' };
   }
-  let unit = external || headerUnit || 'm';
+  let explicitUnit = external || headerUnit;
+  let unit = explicitUnit || 'm';
   let magnitude: number;
   if (typeof value === 'number') {
     magnitude = value;
@@ -56,14 +92,20 @@ export function parseLength(value: unknown, header: unknown = '', otherUnit = ''
     const match = /^(\d[\d., ]*)([a-z]+|千米|公里|厘米|毫米|米|英尺)?$/i
       .exec(text.replace(/^(?:LC[-/]LC|MPO[-/]MPO|CAT\s*5E|RJ45\s+(?:RED|YELLOW)\s+COPPER)\s+(?=\d[\d., ]*(?:m|cm|mm|米)$)/i, ''));
     if (!match) return { error: 'LENGTH_INVALID' };
-    const number = parseTextNumber(match[1].trimEnd());
+    if (match[2]) {
+      const inlineUnit = match[2].toLowerCase();
+      if ((external && factors.get(external) !== factors.get(inlineUnit))
+        || (headerUnit && factors.get(headerUnit) !== factors.get(inlineUnit))) return { error: 'LENGTH_AMBIGUOUS' };
+      unit = inlineUnit;
+      explicitUnit = inlineUnit;
+    }
+    const number = parseTextNumber(
+      match[1].trimEnd(),
+      explicitUnit,
+      context?.decimalSeparator,
+    );
     if (typeof number === 'string') return { error: number };
     magnitude = number;
-    if (match[2]) {
-      unit = match[2].toLowerCase();
-      if ((external && factors.get(external) !== factors.get(unit))
-        || (headerUnit && factors.get(headerUnit) !== factors.get(unit))) return { error: 'LENGTH_AMBIGUOUS' };
-    }
   } else return { error: 'LENGTH_INVALID' };
 
   if (!headerUnit && /[(（\[]\s*(?:yd|in|inch|inches|yard|yards|feet|mi)\s*[)）\]]$/i.test(heading)) {
@@ -72,8 +114,9 @@ export function parseLength(value: unknown, header: unknown = '', otherUnit = ''
   const factor = factors.get(unit) ?? NaN;
   const metres = factor === 0.01 ? magnitude / 100
     : factor === 0.001 ? magnitude / 1000 : magnitude * factor;
-  // The existing ±3% mapping rounds to tenths of a metre. Never emit zero after rounding.
-  if (!Number.isFinite(metres) || metres <= 0 || Number((metres * 0.97).toFixed(1)) <= 0) {
+  // Accept valid short patch cords down to 0.05 m (5 cm); record mapping clamps
+  // positive lengths to at least 0.1 m so PASS rows never emit 0 m.
+  if (!Number.isFinite(metres) || metres < MIN_PATCH_CORD_METRES) {
     return { error: 'LENGTH_INVALID' };
   }
   return { metres };
@@ -84,14 +127,30 @@ export function readLength(
   columns: number[],
   mode: LengthMode,
   headers: ExcelRow,
-  source: { sheetName: string; rowNumber: number; firstColumn: number; worksheet?: XLSX.WorkSheet },
+  source: {
+    sheetName: string;
+    rowNumber: number;
+    firstColumn: number;
+    worksheet?: XLSX.WorkSheet;
+    decimalSeparators?: ReadonlyMap<number, '.' | ',' | null>;
+  },
 ): number {
   const values: number[] = [];
   const fail = (error: Failure, column?: number): never => {
     const address = column === undefined
       ? '第 ' + source.rowNumber + ' 行（未找到长度列）'
       : XLSX.utils.encode_col(source.firstColumn + column) + source.rowNumber;
-    throw new ImportExcelError(error, error, false, 'length', source.sheetName + '!' + address);
+    const rawValue = column !== undefined && row[column] != null
+      ? String(row[column]).trim()
+      : undefined;
+    throw new ImportExcelError(
+      error,
+      error,
+      false,
+      'length',
+      source.sheetName + '!' + address,
+      rawValue || undefined,
+    );
   };
   if (columns.length === 0) return fail('LENGTH_MISSING');
   for (const column of mode === 'sumFirstTwoPlus50' ? columns.slice(0, 2) : columns) {
@@ -109,7 +168,12 @@ export function readLength(
     if (unit && formatUnit && factors.get(unit.toLowerCase()) !== factors.get(formatUnit)) {
       return fail('LENGTH_AMBIGUOUS', column);
     }
-    const reading = parseLength(row[column], headers[column], unit || formatUnit);
+    const reading = parseLength(
+      row[column],
+      headers[column],
+      unit || formatUnit,
+      { decimalSeparator: source.decimalSeparators?.get(column) ?? null },
+    );
     if ('error' in reading) {
       if (mode === 'firstNumeric' && reading.error === 'LENGTH_MISSING') continue;
       return fail(reading.error, column);

@@ -112,9 +112,18 @@ describe('mixed direct routes and terminal links', () => {
     expect(importExcel(horizontal('直连','',''),'LC').rows[0].length).toBe(12);
     expect(importExcel(horizontal('','',''),'LC').rows[0].length).toBe(12);
     expect(importExcel(horizontal('5','15','1'),'LC').rows[0].length).toBe(70);
-    expect(() => importExcel(horizontal('5','','1'),'LC')).toThrow();
-    expect(() => importExcel(horizontal('','','1'),'LC')).toThrow();
-    expect(() => importExcel(horizontal('','','','总长度'),'LC')).toThrow();
+    expect(importExcel(horizontal('5','','1'),'LC').rows[0]).toMatchObject({
+      length: null,
+      lengthIssue: { code: 'LENGTH_MISSING' },
+    });
+    expect(importExcel(horizontal('','','1'),'LC').rows[0]).toMatchObject({
+      length: null,
+      lengthIssue: { code: 'LENGTH_MISSING' },
+    });
+    expect(importExcel(horizontal('','','','总长度'),'LC').rows[0]).toMatchObject({
+      length: null,
+      lengthIssue: { code: 'LENGTH_MISSING' },
+    });
   });
   const third = (sticker: string) => workbook(['Cross', [
     ['A-ODF设备','长度','线号','Z-ODF设备','长度','线号',...Array(9).fill(''),'线缆类型','长度','线号','临时标签','临时标签','临时标签'],

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
 import { importExcel } from './import-excel';
-import { ImportExcelError } from './errors';
 import { parseLength } from './cable-length';
 
 type Sheet = [string, unknown[][]];
@@ -86,22 +85,22 @@ describe('template variants and source integrity', () => {
       .toThrow(expect.objectContaining({ code: 'NO_MATCHING_ROWS' }));
   });
 
-  it('counts valid, unmatched, missing-ID and invalid-length rows independently on failure', () => {
-    expect.assertions(3);
-    try {
-      importExcel(book([['OOB', [
-        header, ['红', '01', 3], ['红', '02', ''], ['黄网', '03', '1,000'],
-        ['红', '', 9], ['LC', '04', 20],
-      ]]]), 'Cat 5e');
-    } catch (e) {
-      expect(e).toBeInstanceOf(ImportExcelError);
-      expect((e as ImportExcelError).code).toBe('LENGTH_MISSING');
-      expect((e as ImportExcelError).integrity?.sheets[0]).toMatchObject({
-        recognized: 4, expanded: 3, imported: 1, unmatched: 1, skipped: 3,
-        issues: [{ row: 3, column: 'C' }, { row: 4, column: 'C' },
-          { row: 5, column: 'B' }, { row: 6, column: 'A' }],
-      });
-    }
+  it('counts valid, unmatched, missing-ID and repairable-length rows independently', () => {
+    const result = importExcel(book([['OOB', [
+      header, ['红', '01', 3], ['红', '02', ''], ['黄网', '03', '1,000'],
+      ['红', '', 9], ['LC', '04', 20],
+    ]]]), 'Cat 5e');
+    expect(result.rows.map(r => [r.cableNumber, r.length, r.lengthIssue?.code ?? null])).toEqual([
+      ['01', 3, null],
+      ['02', null, 'LENGTH_MISSING'],
+      ['03', null, 'LENGTH_AMBIGUOUS'],
+    ]);
+    expect(result.metadata.repairableLengthCount).toBe(2);
+    expect(result.metadata.integrity?.sheets[0]).toMatchObject({
+      recognized: 4, expanded: 3, imported: 3, needsRepair: 2, unmatched: 1, skipped: 1,
+      issues: [{ row: 3, column: 'C' }, { row: 4, column: 'C' },
+        { row: 5, column: 'B' }, { row: 6, column: 'A' }],
+    });
   });
 
   it('retains the converted value without rounding to the displayed precision', () => {

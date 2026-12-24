@@ -1,8 +1,10 @@
-import type { CableImportRow } from '@/domain/report/model';
+import type { CableImportRow, CableLengthIssue, CableLengthIssueCode } from '@/domain/report/model';
 import {
+  detectLengthDecimalSeparator,
   detectVerticalColumns,
   matchesRedCableType,
   normalizeCell,
+  normalizeIdentifierPunctuation,
   readDateTime,
   displayIdentifiers,
   isVerticalCablingSheetName,
@@ -14,8 +16,22 @@ import {
 import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
 import { readLength } from '../cable-length';
 import { destinationPort, endpointIdentity, isRackStatus, RiserEvidence } from '../vertical-evidence';
-import { ImportExcelError } from '../errors';
+import { ImportExcelError, toImportExcelApiFailure } from '../errors';
 import { defineStrategy, recordLimitExceeded, type StrategyExtraction } from './strategy';
+
+function isLengthIssueCode(code: string): code is CableLengthIssueCode {
+  return code === 'LENGTH_MISSING' || code === 'LENGTH_INVALID' || code === 'LENGTH_AMBIGUOUS';
+}
+
+function toLengthIssue(error: ImportExcelError): CableLengthIssue | null {
+  if (!isLengthIssueCode(error.code)) return null;
+  return {
+    code: error.code,
+    message: toImportExcelApiFailure(error).message,
+    ...(error.location ? { location: error.location } : {}),
+    ...(error.rawValue ? { rawValue: error.rawValue } : {}),
+  };
+}
 
 function normalizeVerticalRu(value: unknown): string {
   const text = normalizeCell(value);
@@ -99,6 +115,12 @@ export const verticalCablingStrategy = defineStrategy(
         recordIssue(check, sheetRows.length ? '未识别垂直布线表头' : '空工作表');
         continue;
       }
+      const decimalSeparators = new Map<number, '.' | ',' | null>(
+        columns.lengthCols.map(column => [
+          column,
+          detectLengthDecimalSeparator(sheetRows, columns.headerRowIndex + 1, column),
+        ]),
+      );
       for (let rowIndex = columns.headerRowIndex + 1; rowIndex < sheetRows.length; rowIndex++) {
         const row = sheetRows[rowIndex];
         const cableTypeText = normalizeCell(row[columns.cableTypeCol]);
@@ -113,6 +135,13 @@ export const verticalCablingStrategy = defineStrategy(
         }
         check.recognized++;
 
+        const rawQtyText = columns.qtyCol >= 0 ? normalizeCell(row[columns.qtyCol]) : '';
+        if (columns.qtyCol >= 0 && /^0+(?:\.0+)?$/.test(rawQtyText)) {
+          check.skipped++;
+          recordIssue(check, '零数量占位已跳过（QTY=0）', rowNumber, firstColumn + columns.qtyCol);
+          continue;
+        }
+
         const aPosition = columns.headers.findIndex(v => /^A端?(位置|机柜)$/i.test(normalizeCell(v)));
         const rackRoomColumn = aPosition >= 0 ? aPosition : columns.rackRoomCol >= 0 ? columns.rackRoomCol : 1;
         const ruColumn = columns.ruCol >= 0 ? columns.ruCol : 2;
@@ -126,7 +155,13 @@ export const verticalCablingStrategy = defineStrategy(
           recordIssue(check, '机柜分隔符旁的制表符已清理，保留完整机柜标识', rowNumber,
             firstColumn + rackRoomColumn);
         }
-        const cableBase = buildVerticalCableBaseWithFallback(identifiers, rackRoomColumn, ruColumn);
+        const rawCableBase = buildVerticalCableBaseWithFallback(identifiers, rackRoomColumn, ruColumn);
+        const normalizedBase = normalizeIdentifierPunctuation(rawCableBase);
+        const cableBase = normalizedBase.value;
+        if (normalizedBase.changed) {
+          recordIssue(check, '已将线号中的全角符号规范化为半角字符', rowNumber,
+            firstColumn + rackRoomColumn);
+        }
         const needsRack = isRackStatus(rack) || (!rack && aPosition >= 0);
         if (!needsRack && !cableBase) {
           check.skipped++;
@@ -135,7 +170,7 @@ export const verticalCablingStrategy = defineStrategy(
         }
 
         const qty = columns.qtyCol >= 0
-          ? Math.max(Number.parseInt(normalizeCell(row[columns.qtyCol]), 10) || 1, 1)
+          ? Math.max(Number.parseInt(rawQtyText, 10) || 1, 1)
           : 1;
         if (qty > limits.maxQtyPerRow) {
           recordIssue(check, '单行数量超过展开上限', rowNumber, firstColumn + columns.qtyCol);
@@ -153,28 +188,37 @@ export const verticalCablingStrategy = defineStrategy(
         }
 
         detectedColumns ??= detectedVerticalColumns(columns);
-        let length: number;
+        let length: number | null = null;
+        let lengthIssue: CableLengthIssue | undefined;
         try {
           length = readLength(row, columns.lengthCols, 'firstNumeric', columns.headers,
-            { sheetName, rowNumber, firstColumn, worksheet });
+            { sheetName, rowNumber, firstColumn, worksheet, decimalSeparators });
         } catch (error) {
           if (!(error instanceof ImportExcelError)) throw error;
-          blocking ??= error;
-          check.skipped += qty;
+          const issue = toLengthIssue(error);
+          if (!issue || needsRack) {
+            blocking ??= error;
+            check.skipped += qty;
+            recordError(check, error, rowNumber);
+            continue;
+          }
+          lengthIssue = issue;
+          check.needsRepair = (check.needsRepair ?? 0) + qty;
           recordError(check, error, rowNumber);
-          continue;
         }
-        const key = endpointIdentity(columns.headers, identifiers, normalizeCell(identifiers[ruColumn]),
-          cableTypeText, length);
-        if (needsRack) {
-          if (++pendingRows > limits.maxRecords) throw recordLimitExceeded(limits.maxRecords);
-          evidence.detail(qty === 1 ? key : '', {
-            check, row:rowNumber, column:firstColumn + rackRoomColumn, port:destinationPort(columns.headers, identifiers),
-          });
-          continue;
-        }
-        if (rack && key && columns.qtyCol >= 0 && /^[1-9]\d*$/.test(normalizeCell(row[columns.qtyCol]))) {
-          evidence.summary(key, { check, row:rowNumber, column:firstColumn + columns.qtyCol, rack, qty });
+        if (length !== null) {
+          const key = endpointIdentity(columns.headers, identifiers, normalizeCell(identifiers[ruColumn]),
+            cableTypeText, length);
+          if (needsRack) {
+            if (++pendingRows > limits.maxRecords) throw recordLimitExceeded(limits.maxRecords);
+            evidence.detail(qty === 1 ? key : '', {
+              check, row:rowNumber, column:firstColumn + rackRoomColumn, port:destinationPort(columns.headers, identifiers),
+            });
+            continue;
+          }
+          if (rack && key && columns.qtyCol >= 0 && /^[1-9]\d*$/.test(rawQtyText)) {
+            evidence.summary(key, { check, row:rowNumber, column:firstColumn + columns.qtyCol, rack, qty });
+          }
         }
         check.imported += qty;
         for (let expansionIndex = 0; expansionIndex < qty; expansionIndex++) {
@@ -182,6 +226,7 @@ export const verticalCablingStrategy = defineStrategy(
             cableNumber: `${cableBase}-${expansionIndex + 1}`,
             cableTypeText,
             length,
+            ...(lengthIssue ? { lengthIssue } : {}),
             dateTime: readDateTime(row, columns.dateTimeCol),
             sourceLabel: null,
             bandwidth: null,

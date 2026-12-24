@@ -3,7 +3,6 @@ import * as XLSX from 'xlsx';
 import { ReportDraftSchema } from '@/domain/report/schema';
 import { parseLength } from './cable-length';
 import { IMPORT_LIMITS, importExcel } from './import-excel';
-import { toImportExcelApiFailure, ImportExcelError } from './errors';
 
 const vertical = 'Cat 5e (Vertical Cabling)';
 const header = ['线缆类型', '线号', '线长'];
@@ -97,16 +96,98 @@ describe('length integrity', () => {
     ['', 'LENGTH_MISSING'], ['unknown', 'LENGTH_INVALID'], ['1x2', 'LENGTH_INVALID'],
     [0, 'LENGTH_INVALID'], [-1, 'LENGTH_INVALID'], ['25yd', 'LENGTH_INVALID'],
     ['1,500', 'LENGTH_AMBIGUOUS'], ['1.500', 'LENGTH_AMBIGUOUS'],
-  ])('rejects %s with location', (input, code) => {
+  ])('imports %s as a repairable draft row with exact cell location and blocks generation', (input, code) => {
     const file = book([['OOB', [header, ['红', '7', input]]]], 'xlsx', 'C5');
-    expect.assertions(3);
-    try { importExcel(file, 'Cat 5e'); }
-    catch (error) {
-      expect(error).toBeInstanceOf(ImportExcelError);
-      const failure = toImportExcelApiFailure(error as ImportExcelError);
-      expect(failure.code).toBe(code);
-      expect(failure.message).toContain('OOB!E6');
-    }
+    const result = importExcel({ ...file, includeIntegrity: true }, 'Cat 5e');
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({
+      cableNumber: '7',
+      length: null,
+      lengthIssue: {
+        code,
+        location: 'OOB!E6',
+      },
+    });
+    expect(result.rows[0].lengthIssue?.message).toContain('OOB!E6');
+    expect(result.metadata.repairableLengthCount).toBe(1);
+    expect(result.metadata.integrity?.sheets[0]).toMatchObject({
+      recognized: 1,
+      expanded: 1,
+      imported: 1,
+      needsRepair: 1,
+    });
+    const draft = {
+      site: 'LAB',
+      cableType: 'Cat 5e' as const,
+      revision: 1,
+      records: [{
+        id: '1',
+        cableLabel: '#7',
+        cableNumber: '7',
+        limit: 'TIA - Cat 5e Channel',
+        result: 'PASS' as const,
+        length: 0,
+        lengthIssue: result.rows[0].lengthIssue,
+        nextMargin: 12,
+        dateTime: '10-07-2026 10:00:00 AM',
+      }],
+    };
+    expect(ReportDraftSchema.safeParse(draft).success).toBe(false);
+  });
+
+  it('disambiguates three-digit decimals/thousands from explicit unit or column context and accepts short patch cords', () => {
+    expect(parseLength('12.500 m')).toEqual({ metres: 12.5 });
+    expect(parseLength('12.500', 'Length (m)')).toEqual({ metres: 12.5 });
+    expect(parseLength('1,500 mm')).toEqual({ metres: 1.5 });
+    expect(parseLength('2.500', 'Length (mm)')).toEqual({ metres: 2.5 });
+    expect(parseLength('5cm')).toEqual({ metres: 0.05 });
+
+    const dotSheet = book([['OOB', [
+      ['线缆类型', '线号', '长度'],
+      ['红', '1', '1.5'],
+      ['红', '2', '1.500'],
+    ]]]);
+    expect(importExcel(dotSheet, 'Cat 5e').rows.map(r => r.length)).toEqual([1.5, 1.5]);
+
+    const commaSheet = book([['OOB', [
+      ['线缆类型', '线号', '长度'],
+      ['红', '1', '1,5'],
+      ['红', '2', '1,500'],
+    ]]]);
+    expect(importExcel(commaSheet, 'Cat 5e').rows.map(r => r.length)).toEqual([1.5, 1.5]);
+  });
+
+  it('normalizes full-width punctuation in identifiers with an integrity note while keeping Chinese text blocked', () => {
+    const file = book([['OOB', [
+      header,
+      ['红', '＃001（A）［1］', 10],
+      ['红', '＃002（南桥）', 12],
+    ]]]);
+    const result = importExcel({ ...file, includeIntegrity: true }, 'Cat 5e');
+    expect(result.rows.map(r => r.cableNumber)).toEqual(['#001(A)[1]', '#002(南桥)']);
+    expect(result.metadata.integrity?.sheets[0].issues.some(
+      issue => issue.reason.includes('全角符号规范化'),
+    )).toBe(true);
+    expect(ReportDraftSchema.safeParse({
+      site: 'LAB',
+      cableType: 'Cat 5e',
+      revision: 1,
+      records: [{
+        id: '1', cableLabel: '#001(A)[1]', cableNumber: '001(A)[1]',
+        limit: 'TIA - Cat 5e Channel', result: 'PASS', length: 10,
+        nextMargin: 12, dateTime: '10-07-2026 10:00:00 AM',
+      }],
+    }).success).toBe(true);
+    expect(ReportDraftSchema.safeParse({
+      site: 'LAB',
+      cableType: 'Cat 5e',
+      revision: 1,
+      records: [{
+        id: '2', cableLabel: '#002(南桥)', cableNumber: '002(南桥)',
+        limit: 'TIA - Cat 5e Channel', result: 'PASS', length: 12,
+        nextMargin: 12, dateTime: '10-07-2026 10:00:00 AM',
+      }],
+    }).success).toBe(false);
   });
   it('rejects zero-metre PASS drafts at the shared boundary', () => {
     const draft = { site: 'LAB', cableType: 'LC', revision: 1, records: [{

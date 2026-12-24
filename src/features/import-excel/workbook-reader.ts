@@ -5,6 +5,8 @@ import { ImportExcelError } from './errors';
 
 const XLS_MIME = 'application/vnd.ms-excel';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const XLSM_MIME = 'application/vnd.ms-excel.sheet.macroenabled.12';
+const GENERIC_BINARY_MIME = 'application/octet-stream';
 const OLE = Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const ZIP_PREFIXES = [
   Uint8Array.from([0x50, 0x4b, 0x03, 0x04]),
@@ -12,27 +14,46 @@ const ZIP_PREFIXES = [
   Uint8Array.from([0x50, 0x4b, 0x07, 0x08]),
 ] as const;
 
+type SupportedExcelExtension = '.xls' | '.xlsx' | '.xlsm';
+
 function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return bytes.byteLength >= prefix.byteLength && prefix.every(
     (value, index) => bytes[index] === value,
   );
 }
 
-function excelExtension(fileName: string): '.xls' | '.xlsx' | null {
+function excelExtension(fileName: string): SupportedExcelExtension | null {
   const normalized = fileName.toLowerCase();
   if (normalized.endsWith('.xlsx')) return '.xlsx';
+  if (normalized.endsWith('.xlsm')) return '.xlsm';
   if (normalized.endsWith('.xls')) return '.xls';
   return null;
 }
 
-function hasMatchingMimeAndMagic(input: ExcelFileInput, extension: '.xls' | '.xlsx') {
+function isRelaxedMime(mimeType: string): boolean {
+  return mimeType === '' || mimeType === GENERIC_BINARY_MIME;
+}
+
+function hasMatchingMimeAndMagic(
+  input: ExcelFileInput,
+  extension: SupportedExcelExtension,
+) {
+  const normalizedMime = input.mimeType.trim().toLowerCase();
   if (extension === '.xls') {
-    return input.mimeType === XLS_MIME && startsWith(input.bytes, OLE);
+    const mimeMatches = normalizedMime === XLS_MIME || isRelaxedMime(normalizedMime);
+    return mimeMatches && startsWith(input.bytes, OLE);
   }
 
-  return input.mimeType === XLSX_MIME && ZIP_PREFIXES.some(
-    prefix => startsWith(input.bytes, prefix),
-  );
+  const hasZipMagic = ZIP_PREFIXES.some(prefix => startsWith(input.bytes, prefix));
+  if (!hasZipMagic) return false;
+
+  if (extension === '.xlsx') {
+    return normalizedMime === XLSX_MIME || isRelaxedMime(normalizedMime);
+  }
+
+  return normalizedMime === XLSM_MIME
+    || normalizedMime === XLSX_MIME
+    || isRelaxedMime(normalizedMime);
 }
 
 export function readWorkbook(
@@ -52,7 +73,7 @@ export function readWorkbook(
   if (!extension || !hasMatchingMimeAndMagic(input, extension)) {
     throw new ImportExcelError(
       'UNSUPPORTED_EXCEL_FILE',
-      'Only valid .xls and .xlsx Excel workbooks are supported.',
+      'Only valid .xls, .xlsx, and .xlsm Excel workbooks are supported.',
       false,
       'file',
     );

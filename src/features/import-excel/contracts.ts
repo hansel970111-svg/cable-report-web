@@ -22,6 +22,8 @@ export type ImportSheetCheck = {
   imported: number;
   unmatched: number;
   skipped: number;
+  /** Rows imported into the preview draft with length errors awaiting repair. */
+  needsRepair?: number;
   /** Verified projections of a record already accounted for elsewhere. */
   linked?: number;
   /** Optional ODF slots with neither a number nor a length. */
@@ -38,6 +40,7 @@ export type ImportExcelResult = {
     integrity?: ImportIntegrity;
     sheetNames: string[];
     lengthWarnings?: string[];
+    repairableLengthCount?: number;
     detectedColumns: Readonly<Record<string, string | null>>;
     rule: ImportRule;
   };

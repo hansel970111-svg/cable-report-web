@@ -1,6 +1,13 @@
-import type { CableImportRow, CableType, ImportRule } from '@/domain/report/model';
+import type {
+  CableImportRow,
+  CableLengthIssue,
+  CableLengthIssueCode,
+  CableType,
+  ImportRule,
+} from '@/domain/report/model';
 import type { ImportLimits, WorkbookContext } from '../contracts';
 import {
+  detectLengthDecimalSeparator,
   detectSheetColumns,
   isCreationDate,
   readCableNo,
@@ -12,12 +19,27 @@ import {
   displayIdentifiers,
   readSheetRows,
   normalizeCell,
+  normalizeIdentifierPunctuation,
   type DetectedColumns,
 } from '../column-detection';
 import { ImportExcelError, toImportExcelApiFailure } from '../errors';
 import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
 import { readLength } from '../cable-length';
 import { conflict, PrintProjections } from '../link-evidence';
+
+function isLengthIssueCode(code: string): code is CableLengthIssueCode {
+  return code === 'LENGTH_MISSING' || code === 'LENGTH_INVALID' || code === 'LENGTH_AMBIGUOUS';
+}
+
+function toLengthIssue(error: ImportExcelError): CableLengthIssue | null {
+  if (!isLengthIssueCode(error.code)) return null;
+  return {
+    code: error.code,
+    message: toImportExcelApiFailure(error).message,
+    ...(error.location ? { location: error.location } : {}),
+    ...(error.rawValue ? { rawValue: error.rawValue } : {}),
+  };
+}
 
 export interface ExcelImportStrategy {
   readonly cableType: CableType;
@@ -84,6 +106,7 @@ export function collectMatchingRows(
   options: CollectMatchingRowsOptions,
 ): StrategyExtraction {
   const rows: CableImportRow[] = [];
+  const repairableOdfFallback: CableImportRow[] = [];
   const skipped: ImportExcelError[] = [];
   const projections = new PrintProjections(context.workbook.SheetNames);
   let unnumbered: ImportExcelError | undefined;
@@ -150,6 +173,20 @@ export function collectMatchingRows(
     const autoLinks = new Set<string>();
     const mergedIds = new Map<string, number>();
     const shared = new Map<number, { start: number; end: number; length: number; type: string }>();
+    const decimalSeparators = new Map<number, '.' | ',' | null>();
+    const candidateLengthColumns = new Set<number>([
+      ...columns.lengthCols,
+      ...(columns.directColumn >= 0 ? [columns.directColumn] : []),
+      ...columns.cableSegmentColumns.flatMap(segment => (
+        segment.lengthColumn !== null ? [segment.lengthColumn, segment.lengthColumn + 1] : []
+      )),
+    ]);
+    for (const lengthColumn of candidateLengthColumns) {
+      decimalSeparators.set(
+        lengthColumn,
+        detectLengthDecimalSeparator(sheetRows, columns.headerRowCount, lengthColumn),
+      );
+    }
     if (options.expandOdfSegments === 'paired' && columns.cableNoMode === 'expandSegments') {
       for (const {s, e} of worksheet['!merges'] ?? []) {
         if (s.c === e.c && e.r > s.r && columns.cableNoCols.includes(s.c - firstColumn)) {
@@ -161,7 +198,13 @@ export function collectMatchingRows(
       const row = sheetRows[rowIndex];
       const typeCol = linkTypeColumn(row, columns.cableTypeCol, columns.revisedTypeCol);
       const cableTypeText = readCableType(row, typeCol, columns.connectorCols);
-      const source = { sheetName, rowNumber: firstRowNumber + rowIndex, firstColumn, worksheet };
+      const source = {
+        sheetName,
+        rowNumber: firstRowNumber + rowIndex,
+        firstColumn,
+        worksheet,
+        decimalSeparators,
+      };
       if (!cableTypeText || !typeMatcher(cableTypeText)) {
         if (cableTypeText || columns.cableNoCols.some(c => normalizeCell(row[c]))) {
           check.unmatched++;
@@ -280,7 +323,19 @@ export function collectMatchingRows(
           continue;
         }
         check.expanded++;
-        let length: number;
+        const normalizedNumber = normalizeIdentifierPunctuation(candidate.cableNumber);
+        const cableNumber = normalizedNumber.value;
+        if (normalizedNumber.changed) {
+          recordIssue(
+            check,
+            '已将线号中的全角符号规范化为半角字符',
+            source.rowNumber,
+            idColumn >= 0 ? firstColumn + idColumn : undefined,
+            columns.cableNoMode === 'expandSegments' ? candidate.expansionIndex : undefined,
+          );
+        }
+        let length: number | null = null;
+        let lengthIssue: CableLengthIssue | undefined;
         try {
           length = candidate.lengthColumn === undefined
             ? readLength(row, direct ? [columns.directColumn] : columns.lengthCols,
@@ -290,11 +345,42 @@ export function collectMatchingRows(
         } catch (error) {
           // Keep the valid sibling of an incomplete ODF segment, with a visible location.
           if (!(error instanceof ImportExcelError)) throw error;
-          check.skipped++;
-          recordError(check, error, source.rowNumber, candidate.expansionIndex);
-          if (columns.cableNoMode !== 'expandSegments') blocking ??= error;
-          else if (skipped.length < 100) skipped.push(error);
-          continue;
+          const issue = toLengthIssue(error);
+          if (!issue) {
+            check.skipped++;
+            recordError(check, error, source.rowNumber, candidate.expansionIndex);
+            blocking ??= error;
+            continue;
+          }
+          if (columns.cableNoMode === 'expandSegments') {
+            check.skipped++;
+            recordError(check, error, source.rowNumber, candidate.expansionIndex);
+            if (skipped.length < 100) skipped.push(error);
+            if (repairableOdfFallback.length < limits.maxRecords) {
+              if (!detectedColumns) detectedColumns = columns.detectedColumns;
+              repairableOdfFallback.push({
+                cableNumber,
+                cableTypeText,
+                length: null,
+                lengthIssue: issue,
+                dateTime,
+                sourceLabel: sourceLabel || null,
+                bandwidth,
+                source: {
+                  sheetName,
+                  rowNumber: firstRowNumber + rowIndex,
+                  expansionIndex: directMpo ? 0 : candidate.expansionIndex,
+                  rule: options.rule,
+                },
+              });
+            }
+            continue;
+          }
+          // Non-ODF rows with missing/invalid/ambiguous length enter the preview as
+          // repairable drafts (blocking report generation until fixed or deleted).
+          lengthIssue = issue;
+          check.needsRepair = (check.needsRepair ?? 0) + 1;
+          recordError(check, error, source.rowNumber);
         }
 
         if (candidate.lengthColumn != null
@@ -302,11 +388,13 @@ export function collectMatchingRows(
           recordIssue(check, '采用本段明确填写的新线长，原线长未重复计入', source.rowNumber,
             firstColumn + candidate.lengthColumn, candidate.expansionIndex);
         }
-        const projection = idColumn >= 0 && projections.match(identity, row, cableTypeText,
-          candidate.cableNumber, length, check, source.rowNumber, firstColumn + idColumn);
-        if (projection) {
-          if (projection instanceof ImportExcelError) blocking ??= projection;
-          continue;
+        if (length !== null) {
+          const projection = idColumn >= 0 && projections.match(identity, row, cableTypeText,
+            cableNumber, length, check, source.rowNumber, firstColumn + idColumn);
+          if (projection) {
+            if (projection instanceof ImportExcelError) blocking ??= projection;
+            continue;
+          }
         }
         if (!detectedColumns) detectedColumns = columns.detectedColumns;
         if (rows.length >= limits.maxRecords) {
@@ -315,12 +403,15 @@ export function collectMatchingRows(
           throw error;
         }
         const end = mergedIds.get([source.rowNumber, firstColumn + idColumn].join('/'));
-        if (end) shared.set(idColumn, { start:source.rowNumber, end, length, type:cableTypeText });
+        if (end && length !== null) {
+          shared.set(idColumn, { start: source.rowNumber, end, length, type: cableTypeText });
+        }
         check.imported++;
         rows.push({
-          cableNumber: candidate.cableNumber,
+          cableNumber,
           cableTypeText,
           length,
+          ...(lengthIssue ? { lengthIssue } : {}),
           dateTime,
           sourceLabel: sourceLabel || null,
           bandwidth,
@@ -336,6 +427,19 @@ export function collectMatchingRows(
   }
 
   if (blocking) throw blocking;
+  if (!rows.length && repairableOdfFallback.length) {
+    if (options.sortByCableNumber) repairableOdfFallback.sort(compareCableNumbers);
+    return {
+      rows: repairableOdfFallback,
+      ...(skipped.length ? { lengthWarnings: skipped.map(error => toImportExcelApiFailure(error).message) } : {}),
+      detectedColumns: detectedColumns || {
+        cableType: '未知',
+        cableNo: options.generatedCableNo ? '自动序号' : '未知',
+        length: null,
+        dateTime: null,
+      },
+    };
+  }
   if (!rows.length && skipped.length) throw skipped[0];
   if (!rows.length && unnumbered) throw unnumbered;
   if (options.sortByCableNumber) rows.sort(compareCableNumbers);

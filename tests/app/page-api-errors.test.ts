@@ -14,7 +14,7 @@ test('browser imports preserve the stable non-retryable API error contract', asy
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({
     error: {
       code: 'INVALID_EXCEL_FILE',
-      message: '仅支持有效的 .xls 或 .xlsx Excel 文件。',
+      message: '仅支持有效的 .xls、.xlsx 或 .xlsm Excel 文件。',
       retryable: false,
     },
   }), {
@@ -28,7 +28,7 @@ test('browser imports preserve the stable non-retryable API error contract', asy
     'Cat 5e',
     new AbortController().signal,
   )).rejects.toMatchObject({
-    message: '仅支持有效的 .xls 或 .xlsx Excel 文件。',
+    message: '仅支持有效的 .xls、.xlsx 或 .xlsm Excel 文件。',
     retryable: false,
   });
   expect(fetchMock).toHaveBeenCalledWith(

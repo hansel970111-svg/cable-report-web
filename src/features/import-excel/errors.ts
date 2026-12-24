@@ -28,11 +28,11 @@ const PUBLIC_ERRORS: Readonly<Record<ImportExcelErrorCode, {
   field?: string;
 }>> = Object.freeze({
   LENGTH_MISSING: { status: 400, message: '缺少长度，请填写有效长度。', retryable: false, field: 'length' },
-  LENGTH_INVALID: { status: 400, message: '长度或单位无效，请填写能以 0.1 米精度显示的正值。', retryable: false, field: 'length' },
+  LENGTH_INVALID: { status: 400, message: '长度或单位无效，请填写不少于 0.05 m（按 0.1 m 精度显示）的正值。', retryable: false, field: 'length' },
   LENGTH_AMBIGUOUS: { status: 400, message: '长度数值、区间或单位有歧义，请核对后填写唯一的长度和单位。', retryable: false, field: 'length' },
   UNSUPPORTED_EXCEL_FILE: {
     status: 400,
-    message: '仅支持有效的 .xls 或 .xlsx Excel 文件。',
+    message: '仅支持有效的 .xls、.xlsx 或 .xlsm Excel 文件。',
     retryable: false,
     field: 'file',
   },
@@ -93,6 +93,7 @@ export class ImportExcelError extends Error {
     readonly retryable: boolean,
     readonly field?: string,
     readonly location?: string,
+    readonly rawValue?: string,
   ) {
     super(message);
     this.name = 'ImportExcelError';

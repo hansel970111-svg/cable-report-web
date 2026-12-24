@@ -69,9 +69,11 @@ export function normalizeLower(value: unknown): string {
 const MAX_SHEET_ROWS = 20_000;
 const MAX_SHEET_COLUMNS = 256;
 const MAX_SHEET_CELLS = 2_000_000;
+const MAX_NON_EMPTY_CELLS = 200_000;
+const CELL_KEY_PATTERN = /^[A-Z]{1,3}[1-9]\d*$/;
 
-function assertSafeSheetRange(reference: string | undefined): void {
-  if (!reference) return;
+function parseDeclaredSheetRange(reference: string | undefined): XLSX.Range | null {
+  if (!reference) return null;
 
   let range: XLSX.Range;
   try {
@@ -99,6 +101,67 @@ function assertSafeSheetRange(reference: string | undefined): void {
     );
   }
 
+  return range;
+}
+
+function isNonEmptyCell(cell: unknown): boolean {
+  if (!cell || typeof cell !== 'object') return false;
+  const record = cell as XLSX.CellObject;
+  if (record.t === 'z') return false;
+  if (record.t === 'e') return true;
+  if (record.v !== undefined && record.v !== null) {
+    if (typeof record.v !== 'string') return true;
+    if (record.v.trim().length > 0) return true;
+  }
+  return typeof record.w === 'string' && record.w.trim().length > 0;
+}
+
+function assertSafeSheetRange(
+  reference: string | undefined,
+  worksheet?: XLSX.WorkSheet,
+): XLSX.Range | null {
+  const declared = parseDeclaredSheetRange(reference);
+  if (!worksheet) {
+    if (declared) assertSafeRangeBounds(declared);
+    return declared;
+  }
+
+  let nonEmptyCount = 0;
+  let minRow = Number.POSITIVE_INFINITY;
+  let maxRow = -1;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxCol = -1;
+
+  for (const key of Object.keys(worksheet)) {
+    if (key.startsWith('!') || !CELL_KEY_PATTERN.test(key)) continue;
+    if (!isNonEmptyCell(worksheet[key])) continue;
+    nonEmptyCount++;
+    if (nonEmptyCount > MAX_NON_EMPTY_CELLS) {
+      throw new ImportExcelError(
+        'EXCEL_SHEET_TOO_LARGE',
+        'The Excel worksheet contains too many populated cells to import safely.',
+        false,
+        'file',
+      );
+    }
+    const address = XLSX.utils.decode_cell(key);
+    if (address.r < minRow) minRow = address.r;
+    if (address.r > maxRow) maxRow = address.r;
+    if (address.c < minCol) minCol = address.c;
+    if (address.c > maxCol) maxCol = address.c;
+  }
+
+  if (nonEmptyCount === 0) return null;
+
+  const effectiveRange: XLSX.Range = {
+    s: { r: minRow, c: minCol },
+    e: { r: maxRow, c: maxCol },
+  };
+  assertSafeRangeBounds(effectiveRange);
+  return effectiveRange;
+}
+
+function assertSafeRangeBounds(range: XLSX.Range): void {
   const rowCount = range.e.r - range.s.r + 1;
   const columnCount = range.e.c - range.s.c + 1;
   if (
@@ -120,44 +183,132 @@ export function readSheetRows(
   maximumRows?: number,
 ): SheetRowsContext {
   const reference = worksheet['!ref'];
-  assertSafeSheetRange(reference);
-  const decodedRange = reference ? XLSX.utils.decode_range(reference) : null;
-  const selectedRange = decodedRange && maximumRows !== undefined
+  const effectiveRange = assertSafeSheetRange(reference, worksheet);
+  if (!effectiveRange) {
+    return { rows: [], firstRowNumber: 1, firstColumn: 0 };
+  }
+  const selectedRange = maximumRows !== undefined
     ? {
-        s: decodedRange.s,
+        s: effectiveRange.s,
         e: {
-          r: Math.min(decodedRange.e.r, decodedRange.s.r + maximumRows - 1),
-          c: decodedRange.e.c,
+          r: Math.min(effectiveRange.e.r, effectiveRange.s.r + maximumRows - 1),
+          c: effectiveRange.e.c,
         },
       }
-    : undefined;
+    : effectiveRange;
   const rows = XLSX.utils.sheet_to_json(worksheet, {
-    header: 1, defval: '', ...(selectedRange ? { range: selectedRange } : {}),
+    header: 1, defval: '', range: selectedRange,
   }) as ExcelRow[];
   // A merged endpoint heading applies only to child *headings*. Never copy
   // a merged data cell to a second record or borrow another row's length.
-  if (decodedRange) {
-    for (const { s, e } of worksheet['!merges'] ?? []) {
-      if (s.r !== e.r || s.c === e.c || s.r < decodedRange.s.r || s.r - decodedRange.s.r >= 29
-        || s.c < decodedRange.s.c || e.c > decodedRange.e.c) continue;
-      const i = s.r - decodedRange.s.r;
-      const parent = headerKey(rows[i]?.[s.c - decodedRange.s.c]);
-      const side = parent.match(/^(?:odf)?([abz])(?:端|odf|end)?$/)?.[1];
-      if (!side || !rows[i + 1]) continue;
-      for (let c = s.c; c <= e.c; c++) {
-        const col = c - decodedRange.s.c;
-        const value = rows[i + 1][col];
-        if ((isCableNo(value) || isLength(value)) && !segmentSide(value)) {
-          rows[i + 1][col] = side.toUpperCase() + '端' + normalizeCell(value);
-        }
+  for (const { s, e } of worksheet['!merges'] ?? []) {
+    if (s.r !== e.r || s.c === e.c || s.r < effectiveRange.s.r || s.r - effectiveRange.s.r >= 29
+      || s.c < effectiveRange.s.c || e.c > effectiveRange.e.c) continue;
+    const i = s.r - effectiveRange.s.r;
+    const parent = headerKey(rows[i]?.[s.c - effectiveRange.s.c]);
+    const side = parent.match(/^(?:odf)?([abz])(?:端|odf|end)?$/)?.[1];
+    if (!side || !rows[i + 1]) continue;
+    for (let c = s.c; c <= e.c; c++) {
+      const col = c - effectiveRange.s.c;
+      const value = rows[i + 1][col];
+      if ((isCableNo(value) || isLength(value)) && !segmentSide(value)) {
+        rows[i + 1][col] = side.toUpperCase() + '端' + normalizeCell(value);
       }
     }
   }
   return {
     rows,
-    firstRowNumber: (decodedRange?.s.r ?? 0) + 1,
-    firstColumn: decodedRange?.s.c ?? 0,
+    firstRowNumber: effectiveRange.s.r + 1,
+    firstColumn: effectiveRange.s.c,
   };
+}
+
+const FULLWIDTH_IDENTIFIER_MAP: Readonly<Record<string, string>> = Object.freeze({
+  '（': '(',
+  '）': ')',
+  '【': '[',
+  '】': ']',
+  '［': '[',
+  '］': ']',
+  '，': ',',
+  '：': ':',
+  '．': '.',
+  '－': '-',
+  '—': '-',
+  '–': '-',
+  '＿': '_',
+  '／': '/',
+  '＋': '+',
+  '＆': '&',
+  '＃': '#',
+  '＠': '@',
+  '\u3000': ' ',
+});
+
+export function normalizeIdentifierPunctuation(
+  raw: string,
+): { value: string; changed: boolean } {
+  let changed = false;
+  let result = '';
+  for (const ch of raw) {
+    const mapped = FULLWIDTH_IDENTIFIER_MAP[ch];
+    if (mapped !== undefined) {
+      result += mapped;
+      changed = true;
+      continue;
+    }
+    const code = ch.charCodeAt(0);
+    // Full-width ASCII digits (０-９) and Latin letters (Ａ-Ｚ, ａ-ｚ)
+    if (
+      (code >= 0xff10 && code <= 0xff19)
+      || (code >= 0xff21 && code <= 0xff3a)
+      || (code >= 0xff41 && code <= 0xff5a)
+    ) {
+      result += String.fromCharCode(code - 0xfee0);
+      changed = true;
+      continue;
+    }
+    result += ch;
+  }
+  return { value: changed ? result.trim() : raw, changed };
+}
+
+export function detectLengthDecimalSeparator(
+  rows: ExcelRow[],
+  startRow: number,
+  column: number,
+): '.' | ',' | null {
+  if (column < 0) return null;
+  let dotDecimal = 0;
+  let commaDecimal = 0;
+  let dotThousands = 0;
+  let commaThousands = 0;
+
+  for (let i = startRow; i < rows.length; i++) {
+    const raw = rows[i]?.[column];
+    if (typeof raw !== 'string') continue;
+    const text = raw.normalize('NFKC').trim().replace(/[\u00a0\u202f]/g, ' ');
+    const match = /^(\d[\d., ]*)(?:[a-z]+|千米|公里|厘米|毫米|米|英尺)?$/i.exec(text);
+    if (!match) continue;
+    const num = match[1].trimEnd();
+    if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(num) || /^\d{1,3}(?:,\d{3}){2,}$/.test(num)) {
+      commaThousands++;
+    } else if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(num) || /^\d{1,3}(?:\.\d{3}){2,}$/.test(num)) {
+      dotThousands++;
+    } else if (/^(?:0\.\d+|\d+\.\d{1,2}|\d+\.\d{4,})$/.test(num)) {
+      dotDecimal++;
+    } else if (/^(?:0,\d+|\d+,\d{1,2}|\d+,\d{4,})$/.test(num)) {
+      commaDecimal++;
+    }
+  }
+
+  if ((dotDecimal > 0 || commaThousands > 0) && commaDecimal === 0 && dotThousands === 0) {
+    return '.';
+  }
+  if ((commaDecimal > 0 || dotThousands > 0) && dotDecimal === 0 && commaThousands === 0) {
+    return ',';
+  }
+  return null;
 }
 
 function findColumn(
