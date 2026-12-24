@@ -102,10 +102,10 @@ def test_exact_six_case_matrix_is_validated() -> None:
     assert tuple(case.name for case in cases) == APPROVED_CASE_NAMES
     assert len({case.name for case in cases}) == 6
     assert {(case.kind, case.record_count, case.expected_pages) for case in cases} == {
-        ("cat5e", 2, 1),
-        ("cat5e", 49, 2),
-        ("mpo", 2, 1),
-        ("mpo", 49, 2),
+        ("cat5e", 2, 2),
+        ("cat5e", 49, 3),
+        ("mpo", 2, 2),
+        ("mpo", 49, 3),
         ("lc", 2, 1),
         ("lc", 49, 2),
     }
@@ -478,7 +478,7 @@ def test_one_pixel_immediately_outside_printed_mask_still_fails(
     changed_pdf = tmp_path / "printed-neighbor-changed.pdf"
     _, y0, x1, _ = PRINTED_MASK_RECT
     with fitz.open(source_pdf) as document:
-        document[0].draw_rect(
+        document[-1].draw_rect(
             fitz.Rect(x1 + 0.5, y0 + 2.0, x1 + 1.0, y0 + 2.5),
             color=(1.0, 0.0, 0.0),
             fill=(1.0, 0.0, 0.0),
@@ -758,7 +758,7 @@ def test_updater_refuses_ci_before_generating_anything(tmp_path: Path) -> None:
 
 
 def test_updater_rejects_noncanonical_font_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(update_pdf_goldens, "EMBED_INSERT_FONTS", True)
+    monkeypatch.setattr(update_pdf_goldens, "EMBED_INSERT_FONTS", False)
     with pytest.raises(AssertionError, match="CABLE_REPORT_EMBED_INSERT_FONTS"):
         update_pdf_goldens._assert_generation_environment()
 

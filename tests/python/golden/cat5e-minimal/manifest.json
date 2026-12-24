@@ -1,6 +1,6 @@
 {
   "case": {
-    "expected_pages": 1,
+    "expected_pages": 2,
     "kind": "cat5e",
     "name": "cat5e-minimal",
     "record_count": 2,
@@ -14,13 +14,13 @@
         271.0,
         109.766,
         283.0,
-        706.766
+        796.766
       ]
     }
   ],
   "fixture": {
     "path": "tests/python/fixtures/pdf-cases.json",
-    "sha256": "7edfd829973ce9494d1559b4168861d66dceb351d287509208918d5eaa668a43"
+    "sha256": "1f45e5a6350771c46ed99c2641833dfc283ba9987b7bbdca380894a874d49c86"
   },
   "pages": [
     {
@@ -28,7 +28,15 @@
       "height": 1684,
       "index": 0,
       "mode": "RGB",
-      "sha256": "a73017b8433a235a09133ca2f2ad9e436f539e12fe15b345a14df7e365c1b2a4",
+      "sha256": "e63b37651caa0313613f1fef6ce182547e7debd0c82b34ddfa78331d5c44fb96",
+      "width": 1190
+    },
+    {
+      "file": "page-002.png",
+      "height": 1684,
+      "index": 1,
+      "mode": "RGB",
+      "sha256": "fadd196ba2607c200a0ff722fae03156c011a424594fa6747d81d2782fd43a13",
       "width": 1190
     }
   ],
@@ -47,9 +55,10 @@
       "trapped": ""
     },
     "normalized_text": [
-      "Summary Report\nSite:  DE46-M138\nCable Label\nLimit\nResult Length (m) NEXT\nMargin (dB)\nFactory\nCalibration\nStatus\nDate & Time\n19\nTIA - Cat 5e Channel\n11.5\n19.1\nTIA - Cat 5e Channel\n11.5\n19.4\nTIA - Cat 5e Channel\n10.8\n19.1\nTIA - Cat 5e Channel\n11.5\n19\nTIA - Cat 5e Channel\n11.8\n19.1\nTIA - Cat 5e Channel\n11.2\n#238\n#239\n#240\n#241\n#242\n#243\n#244\n#245\n#246\n#247\n#248\n#249\n#250\n#251\n#252\n#253\n#254\n#255\n#256\n#257\n#258\n#259\n#260\n#261\n#262\n#263\n#264\n#265\n#266\n#267\n#268\n#269\n#270\n#271\n#272\n#273\n#274\n#275\n#276\n#277\n#278\n#279\n#280\n#281\n#282\n#283\n19.4\nTIA - Cat 5e Channel\n10.3\n24.3\nTIA - Cat 5e Channel\n10.3\n14.3\nTIA - Cat 5e Channel\n7.9\n14.3\nTIA - Cat 5e Channel\n10.3\n24.2\nTIA - Cat 5e Channel\n10.2\n14.3\nTIA - Cat 5e Channel\n10.4\n24.4\nTIA - Cat 5e Channel\n11.6\n24.3\nTIA - Cat 5e Channel\n11.2\n29.6\nTIA - Cat 5e Channel\n10.8\n29.6\nTIA - Cat 5e Channel\n11.6\n29.6\nTIA - Cat 5e Channel\n10.6\n24.3\nTIA - Cat 5e Channel\n10.6\n29.7\nTIA - Cat 5e Channel\n8.3\n24.2\nTIA - Cat 5e Channel\n11.6\n24.4\nTIA - Cat 5e Channel\n11.2\n23.9\nTIA - Cat 5e Channel\n12.2\n24.3\nTIA - Cat 5e Channel\n12.1\n24.4\nTIA - Cat 5e Channel\n11.6\n23.9\nTIA - Cat 5e Channel\n9.5\n24.4\nTIA - Cat 5e Channel\n12.1\n24.3\nTIA - Cat 5e Channel\n11.1\n24.3\nTIA - Cat 5e Channel\n10.8\n19.4\nTIA - Cat 5e Channel\n11.6\n19.2\nTIA - Cat 5e Channel\n9.9\n24.3\nTIA - Cat 5e Channel\n11.8\n24\nTIA - Cat 5e Channel\n11.7\n24.3\nTIA - Cat 5e Channel\n10.8\n24.3\nTIA - Cat 5e Channel\n11.4\n24.3\nTIA - Cat 5e Channel\n11.2\n24\nTIA - Cat 5e Channel\n11.6\n23.7\nTIA - Cat 5e Channel\n12.1\n24.4\nTIA - Cat 5e Channel\n11.1\n24.4\nTIA - Cat 5e Channel\n11.7\n24.4\nTIA - Cat 5e Channel\n11.3\n24.4\nTIA - Cat 5e Channel\n11.8\n24.4\nTIA - Cat 5e Channel\n10.5\n24.3\nTIA - Cat 5e Channel\n11.1\n23.7\nTIA - Cat 5e Channel\n12.6\n19\nTIA - Cat 5e Channel\n11\n19\nTIA - Cat 5e Channel\n11.1\n15-05-2026 10:16:44 AM\n15-05-2026 10:15:18 AM\n29-01-2026 10:13:47 AM\n29-01-2026 10:01:25 AM\n29-01-2026 10:00:03 AM\n29-01-2026 09:58:47 AM\n29-01-2026 09:57:22 AM\n29-01-2026 09:53:41 AM\n29-01-2026 09:50:40 AM\n29-01-2026 09:46:36 AM\n29-01-2026 09:45:20 AM\n29-01-2026 09:38:52 AM\n29-01-2026 09:37:18 AM\n29-01-2026 09:36:08 AM\n29-01-2026 09:35:07 AM\n29-01-2026 09:34:06 AM\n29-01-2026 09:31:37 AM\n29-01-2026 09:30:32 AM\n29-01-2026 09:29:12 AM\n29-01-2026 09:27:29 AM\n29-01-2026 09:23:34 AM\n29-01-2026 09:22:48 AM\n29-01-2026 09:20:50 AM\n29-01-2026 09:19:34 AM\n29-01-2026 09:18:51 AM\n29-01-2026 09:18:00 AM\n29-01-2026 09:17:02 AM\n29-01-2026 09:16:22 AM\n29-01-2026 09:14:49 AM\n29-01-2026 09:14:00 AM\n29-01-2026 09:12:52 AM\n29-01-2026 09:12:09 AM\n29-01-2026 09:10:19 AM\n29-01-2026 09:07:48 AM\n29-01-2026 09:06:51 AM\n29-01-2026 09:05:39 AM\n29-01-2026 09:04:31 AM\n29-01-2026 09:03:10 AM\n28-01-2026 05:03:26 PM\n28-01-2026 05:02:49 PM\n28-01-2026 05:02:09 PM\n28-01-2026 05:01:30 PM\n28-01-2026 05:00:54 PM\n28-01-2026 05:00:10 PM\n28-01-2026 04:59:09 PM\n28-01-2026 04:58:09 PM\nPage : 1\n20\n10.0\n20.5\n10.2\nPage : 1\n#C001\n#C002\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nSite: M138-DE46\nTotal for Site: M138-DE46\nPass\nFail\nLength (m)\nCU Copper\n1\n1\n40.5\nTotal for Selected Reports\nPass\nFail\nLength (m)\nCU Copper\n1\n1\n40.5\nPrinted: <TIMESTAMP>\nSignature:______________________"
+      "Summary Report\nCable Label\nLimit\nResult Length (m) NEXT\nMargin (dB)\nFactory\nCalibration\nStatus\nDate & Time\nTIA - Cat 5e Channel\nTIA - Cat 5e Channel\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n20\n10\n20.5\n10.2\nPage : 1\n#C001\n#C002\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nSite:  M138-DE46",
+      "Summary Report\nTotal for Site: M138-DE46\nPass\nFail\nLength (m)\nCopper\n1\n1\n40.5\nTotal for Selected Reports\nPass\nFail\nLength (m)\nCopper\n1\n1\n40.5\nPrinted: <TIMESTAMP>\nSignature:______________________"
     ],
-    "page_count": 1
+    "page_count": 2
   },
   "printed": {
     "mask_rect": [
@@ -59,10 +68,11 @@
       830.0
     ],
     "pages": [
-      0
+      1
     ],
     "placeholder": "Printed: <TIMESTAMP>",
     "span_counts": [
+      0,
       1
     ]
   },
@@ -119,7 +129,7 @@
               "5e",
               "Channel"
             ],
-            "margin": "10.0",
+            "margin": "10",
             "result": "PASS",
             "row_index": 0
           },

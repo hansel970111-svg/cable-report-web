@@ -38,19 +38,17 @@ def windows_font_path(filename):
 FONT_DIR = resource_path("assets", "fonts")
 PROJECT_FONT_DIR = resource_path("fonts")
 CALIBRI_REGULAR_FONT = first_existing_path(
-    resource_path("assets", "fonts", "calibri.ttf"),
-    resource_path("assets", "fonts", "Calibri-Embedded.ttf"),
+    resource_path("fonts", "Carlito-Regular.ttf"),
     windows_font_path("calibri.ttf"),
     "/Library/Fonts/Calibri.ttf",
     resource_path("fonts", "LiberationSans-Regular.ttf"),
 )
 CALIBRI_BOLD_FONT = first_existing_path(
-    resource_path("assets", "fonts", "calibri_bold.ttf"),
-    resource_path("assets", "fonts", "Calibri-Bold-Embedded.ttf"),
+    resource_path("fonts", "Carlito-Bold.ttf"),
     windows_font_path("calibrib.ttf"),
     "/Library/Fonts/Calibri Bold.ttf",
     resource_path("fonts", "LiberationSans-Bold.ttf"),
 )
-EMBED_INSERT_FONTS = os.environ.get("CABLE_REPORT_EMBED_INSERT_FONTS") == "1"
+EMBED_INSERT_FONTS = os.environ.get("CABLE_REPORT_EMBED_INSERT_FONTS", "1") != "0"
 
 font_cache = {}

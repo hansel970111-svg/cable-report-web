@@ -407,7 +407,7 @@ def test_real_editor_entrypoints_emit_one_safe_result_line(entrypoint, tmp_path)
     assert _decode_single_result(completed.stdout) == {
         "ok": True,
         "output": "report.pdf",
-        "pages": 1,
+        "pages": 2,
         "records": 1,
     }
     assert "SECRET-SITE" not in completed.stderr

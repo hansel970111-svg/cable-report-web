@@ -19,7 +19,7 @@ from pdf_golden import (  # noqa: E402
 
 @pytest.mark.parametrize("case", load_cases(), ids=lambda case: case.name)
 def test_pdf_matches_approved_golden(case, tmp_path):
-    assert EMBED_INSERT_FONTS is False
+    assert EMBED_INSERT_FONTS is True
     output = tmp_path / f"{case.name}.pdf"
     records = build_records(case)
     result = edit_report(

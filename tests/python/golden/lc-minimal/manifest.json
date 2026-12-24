@@ -20,7 +20,7 @@
   ],
   "fixture": {
     "path": "tests/python/fixtures/pdf-cases.json",
-    "sha256": "7edfd829973ce9494d1559b4168861d66dceb351d287509208918d5eaa668a43"
+    "sha256": "1f45e5a6350771c46ed99c2641833dfc283ba9987b7bbdca380894a874d49c86"
   },
   "pages": [
     {
@@ -28,7 +28,7 @@
       "height": 1684,
       "index": 0,
       "mode": "RGB",
-      "sha256": "60469d2d0ff5d091d1d86afa19cd7314f03cb24101e6e7543a4b50b1a9afea87",
+      "sha256": "e90741d6690ff62943575f8110d684ead4f6b0deab9650f25cc35ba0a3eae53e",
       "width": 1190
     }
   ],
@@ -47,7 +47,7 @@
       "trapped": ""
     },
     "normalized_text": [
-      "Summary Report\nCable Label\nResult Length (m) Worst\nMargin (dB)\nLimit\nFactory\nCalibration\nStatus\nDate & Time\n137\n7.71\n188.3\n7.96\n184.6\n8.07\n188.3\n7.85\n184.6\n7.8\n188.3\n7.87\n184.6\n8.01\n188.3\n7.69\n182.3\n5.11\n130.9\n7.71\n137\n7.89\n130.9\n8.14\n137\n7.65\n130.9\n7.94\n137\n8.05\n137\n7.69\n188.3\n7.51\n188.3\n7.8\n182.3\n7.87\n188.3\n7.2\n188.3\n7.78\n182.3\n8.03\n15-05-2026 03:38:34 PM\n15-05-2026 03:36:55 PM\n23-01-2026 03:35:41 PM\n23-01-2026 03:32:36 PM\n23-01-2026 03:30:47 PM\n23-01-2026 03:29:39 PM\n23-01-2026 03:28:27 PM\n23-01-2026 03:27:19 PM\n23-01-2026 03:25:53 PM\n23-01-2026 02:58:19 PM\n23-01-2026 02:56:52 PM\n23-01-2026 02:54:25 PM\n23-01-2026 02:52:39 PM\n23-01-2026 02:51:26 PM\n23-01-2026 02:50:04 PM\n23-01-2026 02:43:59 PM\n23-01-2026 02:41:12 PM\n23-01-2026 02:33:02 PM\n23-01-2026 02:30:59 PM\n23-01-2026 02:29:54 PM\n23-01-2026 02:21:47 PM\n23-01-2026 02:18:59 PM\nPass\nFail\nLength (m)\nTotal for Site: DE46-M138\n344\n0\n54295.8\nTotal for Selected Reports\nPass\nFail\nLength (m)\nFiber\n344\n0\n54295.8\nPrinted: <TIMESTAMP>\nSignature:______________________\nFiber\n#675\n#676\n#677\n#678\n#679\n#680\n#681\n#682\n#683\n#684\n#685\n#686\n#687\n#688\n#689\n#690\n#691\n#692\n#693\n#694\n#695\n#696\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nLink Validation\nSite: M138-DE46\n#L001\nLink Validation\n20\n10\n#L002\nLink Validation\n20.5\n10.2\nPrinted: <TIMESTAMP>\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nTotal for Site: M138-DE46\nPass\nFail\nLength (m)\nFX\nFiber\n1\n1\n40.5\nTotal for Selected Reports\nPass\nFail\nLength (m)\nFX\nFiber\n1\n1\n40.5\nPrinted: <TIMESTAMP>\nSignature:______________________"
+      "Summary Report\nCable Label\nResult Length (m) Worst\nMargin (dB)\nLimit\nFactory\nCalibration\nStatus\nDate & Time\nSite:  M138-DE46\n#L001\nLink Validation\n20\n10\n#L002\nLink Validation\n20.5\n10.2\n15-05-2026 09:00:00 AM\n15-05-2026 09:05:00 AM\nTotal for Site: M138-DE46\nPass\nFail\nLength (m)\nFiber\n1\n1\n40.5\nTotal for Selected Reports\nPass\nFail\nLength (m)\nFiber\n1\n1\n40.5\nPrinted: <TIMESTAMP>\nSignature:______________________"
     ],
     "page_count": 1
   },
@@ -63,7 +63,7 @@
     ],
     "placeholder": "Printed: <TIMESTAMP>",
     "span_counts": [
-      3
+      1
     ]
   },
   "renderer": {

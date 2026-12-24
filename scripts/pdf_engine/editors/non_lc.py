@@ -24,7 +24,12 @@ from ..layout import (
     _draw_site_header,
     _field_baseline,
     _field_size,
+    _format_pdf_value,
     _insert_text_items,
+    _insert_wide_labels,
+    _label_style,
+    _needs_wide_labels,
+    _raw_label,
     _remove_template_text,
     _redraw_outline,
     _split_pdf_datetime,
@@ -185,7 +190,7 @@ def fill_page(page, records, start_idx, page_num, is_last_data_page=False):
                 # Cat5e: Margin
                 redact_rects.append(fitz.Rect(field['bbox']))
                 margin = record.get('next_margin', 0)
-                margin_str = f"{float(margin):.1f}" if isinstance(margin, (int, float)) else str(margin)
+                margin_str = _format_pdf_value(margin) if isinstance(margin, (int, float)) else str(margin)
                 inserts.append({
                     'x': field['bbox'][0],
                     'y': get_insert_y(field),
@@ -229,7 +234,11 @@ def fill_page(page, records, start_idx, page_num, is_last_data_page=False):
         print(f"[DEBUG fill_page:{page_num}] page_records={len(page_records)}", file=sys.stderr)
 
         #  Cable Label CID ( clean_contents )
-        replace_result = replace_cable_labels_in_page_stream(page, page_records, 0)
+        # A long temporary CID run can extend past its redaction rectangle.
+        # The real text rewrite below already replaces every template label.
+        replace_result = 0
+        if all(len(_raw_label(record)) <= 13 for record in page_records):
+            replace_result = replace_cable_labels_in_page_stream(page, page_records, 0)
         print(f"[DEBUG fill_page:{page_num}] Cable Label: {replace_result}", file=sys.stderr)
         if replace_result == 0 and processed > 0:
             # CID,
@@ -329,15 +338,17 @@ def fill_page(page, records, start_idx, page_num, is_last_data_page=False):
             "font": font,
         })
 
-    #  -
-    #  Page  Calibri 8pt(,  Bold)
-    # Carlito  Calibri ,  8.0pt
+    # Right-align the page footer to the table right border (x=575.0) so
+    # single- and multi-digit page numbers stay strictly inside the frame.
+    page_text = f"Page : {page_num}"
+    page_width = _text_width_for_insert("calibri", page_text, 8.0)
+    page_x = min(550.0, 575.0 - page_width)
     text_inserts.append({
-        "x": 550,
-        "y": 826.6,  # 826.6 = 819.4 + 7.2()
-        "text": f"Page : {page_num}",
-        "font": "calibri",  # Carlito-Regular
-        "size": 8.0,  #  Calibri 8pt
+        "x": page_x,
+        "y": 827.0,
+        "text": page_text,
+        "font": "calibri",
+        "size": 8.0,
     })
     _insert_text_items(page, text_inserts)
 
@@ -388,43 +399,29 @@ def _rewrite_non_lc_datetimes(page, fields, page_records, is_mpo_template=False)
 
         redacts.append(fitz.Rect(clear_x0, y0 - 1.1, clear_x1, y1 + 1.1))
 
-        if date_field and time_field:
-            date_size = _field_size(date_field)
-            time_size = _field_size(time_field)
-            if date_part:
-                inserts.append({
-                    "x": date_field["bbox"][0],
-                    "y": date_field.get("origin", (None, baseline))[1] if date_field.get("origin") else baseline,
-                    "text": date_part,
-                    "size": date_size,
-                    "font": "calibri",
-                })
-            if time_part:
-                time_x = time_field["bbox"][0]
-                if date_part:
-                    min_time_x = date_field["bbox"][0] + _text_width_for_insert("calibri", date_part, date_size) + 2.0
-                    time_x = max(time_x, min_time_x)
-                inserts.append({
-                    "x": time_x,
-                    "y": time_field.get("origin", (None, baseline))[1] if time_field.get("origin") else baseline,
-                    "text": time_part,
-                    "size": time_size,
-                    "font": "calibri",
-                })
-        else:
-            datetime_text = f"{date_part} {time_part}".strip()
-            if datetime_text:
-                inserts.append({
-                    "x": date_field["bbox"][0] if date_field else fallback_date_x,
-                    "y": baseline,
-                    "text": datetime_text,
-                    "size": _field_size(date_field, time_field),
-                    "font": "calibri",
-                })
+        datetime_text = f"{date_part} {time_part}".strip()
+        if datetime_text:
+            datetime_x = (
+                date_field["bbox"][0]
+                if date_field
+                else (time_field["bbox"][0] if time_field else fallback_date_x)
+            )
+            datetime_y = (
+                date_field["origin"][1]
+                if date_field and date_field.get("origin")
+                else baseline
+            )
+            inserts.append({
+                "x": datetime_x,
+                "y": datetime_y,
+                "text": datetime_text,
+                "size": _field_size(date_field, time_field),
+                "font": "calibri",
+            })
     _apply_redacts_and_inserts(page, redacts, inserts)
 
 
-def _rewrite_non_lc_cable_labels(page, fields, page_records, is_mpo_template=False):
+def _rewrite_non_lc_cable_labels(page, fields, page_records, is_mpo_template, wide_labels):
     """Rewrite Cable Label values as real text instead of limited CID digits."""
     redacts = []
     inserts = []
@@ -438,20 +435,21 @@ def _rewrite_non_lc_cable_labels(page, fields, page_records, is_mpo_template=Fal
         if not field:
             continue
 
-        label = str(record.get("cable_label") or record.get("cable_number") or "").strip()
+        label = _raw_label(record)
         if not label:
             continue
 
         bbox = fitz.Rect(field["bbox"])
         redacts.append(fitz.Rect(max(0.0, bbox.x0 - 1.4), bbox.y0 - 1.0, clear_x1, bbox.y1 + 1.0))
+        if wide_labels:
+            continue
         inserts.append({
             "x": bbox.x0,
             "y": _field_baseline(field),
             "text": label,
             "size": _field_size(field),
-            "font": "calibri",
+            **_label_style(label),
             "max_width": clear_x1 - bbox.x0 - 1.0,
-            "min_size": 4.5,
         })
 
     _apply_redacts_and_inserts(page, redacts, inserts)
@@ -467,6 +465,7 @@ def edit_non_lc_pdf(
     """Fill a Cat5e or MPO template using the shared non-LC mechanics."""
     input_path = Path(input_path)
     output_path = Path(output_path)
+    wide_labels = _needs_wide_labels(records, template_kind)
     template_doc = fitz.open(input_path)
     doc = fitz.open()
 
@@ -480,9 +479,10 @@ def edit_non_lc_pdf(
             data_template_page = 0
 
         rows_per_page = max(1, len(template_fields))
-        table_rect = _get_data_outline_rect(template_doc[data_template_page], default_bottom=810.0 if is_mpo_template else 800.7659912109375)
-        summary_rows = _summary_rows_capacity(template_fields, table_rect)
-        summary_rows = max(0, min(summary_rows, rows_per_page))
+        # Align both Cat5e and MPO with their original Softing templates
+        # (assets/M138-DE46-OOB-Cat5e.pdf P3 and assets/M138-DE46-P-A-MPO.pdf P6),
+        # which always place summary boxes on a dedicated final summary page.
+        summary_rows = 0
 
         total_records = len(records)
         data_pages_needed = max(0, (max(0, total_records - summary_rows) + rows_per_page - 1) // rows_per_page)
@@ -501,11 +501,13 @@ def edit_non_lc_pdf(
             fields_for_page, _ = get_field_positions(page)
             processed = fill_page(page, records, start, page_idx + 1)
             page_records = records[start:start + processed]
-            _rewrite_non_lc_cable_labels(page, fields_for_page, page_records, is_mpo_template)
+            _rewrite_non_lc_cable_labels(page, fields_for_page, page_records, is_mpo_template, wide_labels)
             _rewrite_non_lc_datetimes(page, fields_for_page, page_records, is_mpo_template)
             _redraw_outline(page, _get_data_outline_rect(page, default_bottom=810.0 if is_mpo_template else 800.7659912109375), width=1.0)
             if page_idx == 0 and site:
                 _draw_site_header(page, site)
+            if wide_labels:
+                _insert_wide_labels(page, page_records, template_kind)
 
         summary_record_count = total_records - summary_start_idx
         final_source_page = (
@@ -518,17 +520,19 @@ def edit_non_lc_pdf(
         summary_page_num = data_pages_needed + 1
         if summary_record_count == 0:
             _finish_empty_non_lc_summary_page(summary_page, site, records, is_mpo_template)
-            if site:
-                _draw_site_header(summary_page, site)
         else:
             fields_for_summary, _ = get_field_positions(summary_page)
             processed = fill_page(summary_page, records, summary_start_idx, summary_page_num)
             summary_page_records = records[summary_start_idx:summary_start_idx + processed]
-            _rewrite_non_lc_cable_labels(summary_page, fields_for_summary, summary_page_records, is_mpo_template)
+            _rewrite_non_lc_cable_labels(
+                summary_page, fields_for_summary, summary_page_records, is_mpo_template, wide_labels,
+            )
             _rewrite_non_lc_datetimes(summary_page, fields_for_summary, summary_page_records, is_mpo_template)
             if site:
                 _draw_site_header(summary_page, site)
             _finish_non_lc_summary_page(summary_page, fields_for_summary, processed, site, records, is_mpo_template)
+            if wide_labels:
+                _insert_wide_labels(summary_page, summary_page_records, template_kind)
         _draw_final_footer(summary_page, template_doc[-1])
 
         _save_pdf_compact(doc, output_path)

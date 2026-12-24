@@ -78,6 +78,8 @@ const workers = [
     name: 'pdf_worker',
     script: path.join('scripts', 'pdf_worker.py'),
     data: [
+      pyinstallerDataArg(path.join(workspace, 'fonts', 'Carlito-Regular.ttf'), 'fonts'),
+      pyinstallerDataArg(path.join(workspace, 'fonts', 'Carlito-Bold.ttf'), 'fonts'),
       pyinstallerDataArg(path.join(workspace, 'fonts', 'LiberationSans-Regular.ttf'), 'fonts'),
       pyinstallerDataArg(path.join(workspace, 'fonts', 'LiberationSans-Bold.ttf'), 'fonts'),
     ],
