@@ -1,5 +1,6 @@
 import {
   isBeforeWorkloadSheet,
+  isVerticalCablingSheetName,
   isWorkloadSheet,
   isYYBXWorkbook,
   normalizeCell,
@@ -37,7 +38,7 @@ export const lcStrategy = defineStrategy('LC', (context, limits) => {
       if (yybxWorkbook) return isBeforeWorkloadSheet(context, sheetName);
 
       return !sheetName.trim().startsWith('_')
-        && !sheetName.toLowerCase().includes('vertical cabling')
+        && !isVerticalCablingSheetName(sheetName)
         && !isWorkloadSheet(sheetName);
     },
     typeMatcher: matchesLcCableType,

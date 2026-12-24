@@ -118,6 +118,9 @@ test('local build entrypoints never fall back to a mutable Node install', async 
   expect(buildPythonWorkers).toContain('requirements-dev.lock');
   expect(buildPythonWorkers).toContain('--require-hashes');
   expect(buildPythonWorkers).not.toContain('pip install pyinstaller -r requirements.txt');
+  expect(buildPythonWorkers).toContain("'Carlito-Regular.ttf'");
+  expect(buildPythonWorkers).toContain("'Carlito-Bold.ttf'");
+  expect(buildPythonWorkers).toContain("'Carlito-OFL.txt'");
 });
 
 test('packaging documentation only installs the trusted Python lock', async () => {

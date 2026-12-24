@@ -247,3 +247,24 @@ describe('optional same-segment revisions', () => {
     expect(x.metadata.lengthWarnings?.[0]).toContain('G2');
   });
 });
+
+describe('LC vertical sheet exclusion', () => {
+  it.each(['VerticalCabling', 'Vertical-Cabling', 'Vertical_Cabling'])(
+    'excludes %s sheets from non-YYBX LC imports',
+    verticalSheetName => {
+      const data = workbook(
+        [verticalSheetName, [
+          ['线号', '线缆类型', '长度'],
+          ['#V01', 'LC', 12],
+        ]],
+        ['Horizontal Fiber', [
+          ['线号', '线缆类型', '长度'],
+          ['#H01', 'LC', 18],
+        ]],
+      );
+      const result = importExcel(data, 'LC');
+      expect(result.rows.map(r => r.cableNumber)).toEqual(['#H01']);
+      expect(result.rows[0].source.sheetName).toBe('Horizontal Fiber');
+    },
+  );
+});

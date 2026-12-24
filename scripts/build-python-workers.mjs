@@ -80,6 +80,7 @@ const workers = [
     data: [
       pyinstallerDataArg(path.join(workspace, 'fonts', 'Carlito-Regular.ttf'), 'fonts'),
       pyinstallerDataArg(path.join(workspace, 'fonts', 'Carlito-Bold.ttf'), 'fonts'),
+      pyinstallerDataArg(path.join(workspace, 'fonts', 'Carlito-OFL.txt'), 'fonts'),
       pyinstallerDataArg(path.join(workspace, 'fonts', 'LiberationSans-Regular.ttf'), 'fonts'),
       pyinstallerDataArg(path.join(workspace, 'fonts', 'LiberationSans-Bold.ttf'), 'fonts'),
     ],
