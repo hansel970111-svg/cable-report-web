@@ -319,6 +319,29 @@ function registerNativeSaveBridge() {
     savePdf: (window, request) => savePdfAtomically(
       {
         showSaveDialog: options => dialog.showSaveDialog(window, options),
+        pathExists: async candidatePath => {
+          try {
+            await fs.promises.lstat(candidatePath);
+            return true;
+          } catch (error) {
+            if (error && error.code === 'ENOENT') return false;
+            throw error;
+          }
+        },
+        confirmOverwrite: async targetPath => {
+          const fileName = path.basename(targetPath);
+          const result = await dialog.showMessageBox(window, {
+            type: 'warning',
+            title: '确认覆盖文件',
+            message: `目标文件“${fileName}”已存在，是否覆盖？`,
+            detail: '保存将自动补全 .pdf 扩展名并替换已有文件，此操作无法撤销。',
+            buttons: ['取消', '覆盖'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          return result.response === 1;
+        },
         writeAndSyncTemporary,
         rename: fs.promises.rename,
         remove: temporaryPath => fs.promises.rm(temporaryPath, { force: true }),

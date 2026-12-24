@@ -25,6 +25,8 @@ type SavePdfResult =
 
 type SaveDependencies = {
   showSaveDialog(options: unknown): Promise<{ canceled: boolean; filePath?: string }>;
+  pathExists?(filePath: string): Promise<boolean>;
+  confirmOverwrite?(filePath: string): Promise<boolean>;
   writeAndSyncTemporary(path: string, bytes: Buffer): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -378,6 +380,112 @@ describe('savePdfAtomically', () => {
     ).resolves.toEqual(saveFailedResult);
     expect(dependencies.writeAndSyncTemporary).not.toHaveBeenCalled();
   });
+
+  test('cancelling overwrite confirmation after appending .pdf never overwrites an existing file', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'cable-report-overwrite-cancel-'));
+    const chosenWithoutExtension = path.join(directory, 'DE46_Cat5e');
+    const existingPdfPath = `${chosenWithoutExtension}.pdf`;
+    const originalContent = '%PDF-1.7\noriginal-report\n';
+    await writeFile(existingPdfPath, originalContent, 'utf8');
+    const confirmOverwrite = vi.fn(async () => false);
+
+    try {
+      const result = await savePdf.savePdfAtomically(
+        {
+          showSaveDialog: async () => ({ canceled: false, filePath: chosenWithoutExtension }),
+          confirmOverwrite,
+          writeAndSyncTemporary: savePdf.writeAndSyncTemporary,
+          rename,
+          remove: candidate => rm(candidate, { force: true }),
+          randomUUID: () => 'fixed-id',
+        },
+        { suggestedName: 'DE46_Cat5e.pdf', bytes: validPdfBytes('%PDF-1.7\nnew-report\n') },
+      );
+
+      expect(confirmOverwrite).toHaveBeenCalledOnce();
+      expect(confirmOverwrite).toHaveBeenCalledWith(existingPdfPath);
+      expect(result).toEqual({ status: 'cancelled' });
+      await expect(readFile(existingPdfPath, 'utf8')).resolves.toBe(originalContent);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('confirming overwrite after appending .pdf atomically replaces the existing file', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'cable-report-overwrite-confirm-'));
+    const chosenWithoutExtension = path.join(directory, 'DE46_Cat5e');
+    const existingPdfPath = `${chosenWithoutExtension}.pdf`;
+    const replacementContent = '%PDF-1.7\nreplacement-report\n';
+    await writeFile(existingPdfPath, '%PDF-1.7\noriginal-report\n', 'utf8');
+    const confirmOverwrite = vi.fn(async () => true);
+
+    try {
+      const result = await savePdf.savePdfAtomically(
+        {
+          showSaveDialog: async () => ({ canceled: false, filePath: chosenWithoutExtension }),
+          confirmOverwrite,
+          writeAndSyncTemporary: savePdf.writeAndSyncTemporary,
+          rename,
+          remove: candidate => rm(candidate, { force: true }),
+          randomUUID: () => 'fixed-id',
+        },
+        { suggestedName: 'DE46_Cat5e.pdf', bytes: validPdfBytes(replacementContent) },
+      );
+
+      expect(confirmOverwrite).toHaveBeenCalledOnce();
+      expect(confirmOverwrite).toHaveBeenCalledWith(existingPdfPath);
+      expect(result).toEqual({ status: 'saved', fileName: 'DE46_Cat5e.pdf' });
+      await expect(readFile(existingPdfPath, 'utf8')).resolves.toBe(replacementContent);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('saves directly without overwrite prompt when appended .pdf target does not exist', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'cable-report-overwrite-new-'));
+    const chosenWithoutExtension = path.join(directory, 'DE46_New');
+    const finalPdfPath = `${chosenWithoutExtension}.pdf`;
+    const confirmOverwrite = vi.fn(async () => false);
+
+    try {
+      const result = await savePdf.savePdfAtomically(
+        {
+          showSaveDialog: async () => ({ canceled: false, filePath: chosenWithoutExtension }),
+          confirmOverwrite,
+          writeAndSyncTemporary: savePdf.writeAndSyncTemporary,
+          rename,
+          remove: candidate => rm(candidate, { force: true }),
+          randomUUID: () => 'fixed-id',
+        },
+        { suggestedName: 'DE46_New.pdf', bytes: validPdfBytes('%PDF-1.7\nfresh\n') },
+      );
+
+      expect(confirmOverwrite).not.toHaveBeenCalled();
+      expect(result).toEqual({ status: 'saved', fileName: 'DE46_New.pdf' });
+      await expect(readFile(finalPdfPath, 'utf8')).resolves.toBe('%PDF-1.7\nfresh\n');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('does not double-prompt when the dialog path already ends with .pdf', async () => {
+    const pathExists = vi.fn(async () => true);
+    const confirmOverwrite = vi.fn(async () => false);
+    const dependencies = saveDependencies({
+      showSaveDialog: async () => ({ canceled: false, filePath: '/reports/already.PDF' }),
+      pathExists,
+      confirmOverwrite,
+    });
+
+    const result = await savePdf.savePdfAtomically(dependencies, {
+      suggestedName: 'already.pdf',
+      bytes: validPdfBytes(),
+    });
+
+    expect(pathExists).not.toHaveBeenCalled();
+    expect(confirmOverwrite).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: 'saved', fileName: 'already.PDF' });
+  });
 });
 
 describe('registerSavePdfHandler', () => {
@@ -549,5 +657,7 @@ test('main process registers and disposes the native save handler', async () => 
   expect(source).toContain("require('./save-pdf.cjs')");
   expect(source).toContain('registerSavePdfHandler({');
   expect(source).toContain('getMainWindow: () => mainWindow');
+  expect(source).toContain('confirmOverwrite:');
+  expect(source).toContain('dialog.showMessageBox(window,');
   expect(source).toContain('unregisterSavePdfHandler?.()');
 });
