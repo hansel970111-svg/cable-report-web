@@ -212,7 +212,18 @@ describe('generate-report schema boundary', () => {
   });
 
   test.each([
-    ['invalid Site', { site: 'SITE_name' }],
+    ['invalid Site', { site: 'SITE*name' }],
+    ['unresolved lengthIssue record', {
+      records: [{
+        ...record(),
+        length: 0,
+        lengthIssue: {
+          code: 'LENGTH_MISSING',
+          location: 'OOB!C2',
+          message: 'OOB!C2 缺少长度，请填写有效长度。',
+        },
+      }],
+    }],
     ['invalid cable type', { cableType: 'Cat 6' }],
     ['invalid date', {
       records: [{ ...record(), dateTime: '31-02-2026 09:00:00 AM' }],

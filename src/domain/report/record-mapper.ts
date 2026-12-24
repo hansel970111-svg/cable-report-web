@@ -46,8 +46,14 @@ export function mapImportedRows(
   );
 
   return rows.map((row, index) => {
+    const hasLengthIssue = row.lengthIssue !== undefined;
     const baseLength = row.length ?? 19;
-    const length = Number((baseLength * (0.97 + options.random.next() * 0.06)).toFixed(1));
+    const length = hasLengthIssue
+      ? 0
+      : Math.max(
+          0.1,
+          Number((baseLength * (0.97 + options.random.next() * 0.06)).toFixed(1)),
+        );
     const highMargin = options.random.next() < 0.8;
     const nextMargin = Number(((highMargin ? 11 : 9) + options.random.next() * 2).toFixed(1));
     const cableLabel = buildCableLabel(row, options.cableType, options.verticalLabelFormat);
@@ -69,6 +75,7 @@ export function mapImportedRows(
         ? 'FAIL'
         : 'PASS',
       length,
+      ...(row.lengthIssue ? { lengthIssue: row.lengthIssue } : {}),
       nextMargin,
       dateTime: importedDateTime || generatedTimes[index],
       timeSource: hasValidImportedTime ? 'imported' : 'generated',

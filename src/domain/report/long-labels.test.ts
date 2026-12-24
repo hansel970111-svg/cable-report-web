@@ -83,8 +83,8 @@ describe('long cable identifiers', () => {
     expect(ReportDraftSchema.parse(draftFor('LC', exact)).records[0].cableLabel).toBe(exact);
     expect(reportDraftValidationMessage(draftFor('LC', exact + '0')))
       .toContain('第 1 条记录：Cable Label 不能超过 65 个字符');
-    expect(CableLabelSchema.parse('W'.repeat(38))).toBe('W'.repeat(38));
-    expect(reportDraftValidationMessage(draftFor('LC', 'W'.repeat(39))))
+    expect(CableLabelSchema.parse('W'.repeat(40))).toBe('W'.repeat(40));
+    expect(reportDraftValidationMessage(draftFor('LC', 'W'.repeat(41))))
       .toContain('第 1 条记录：Cable Label 过宽');
     expect(CableLabelSchema.safeParse('#00001234-R03_0001/07(中文)').success).toBe(false);
   });

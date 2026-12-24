@@ -7,7 +7,7 @@ const TEMPLATE_ASSETS: Readonly<Record<CableType, string>> = Object.freeze({
   MPO: 'assets/M138-DE46-P-A-MPO.pdf',
 });
 
-const YELLOW_CAT5E_TYPE_PATTERN = /^cat\s*5e\s*\(\s*yellow\s*\)$/i;
+const YELLOW_CAT5E_TYPE_PATTERN = /^(?:rj45\s+)?cat\s*5e\s*\(\s*yellow\s*\)$/i;
 
 export function isYellowCat5eType(value: unknown): boolean {
   const normalized = String(value ?? '').trim();

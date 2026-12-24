@@ -651,14 +651,14 @@ def _needs_wide_labels(records, kind):
     """Check all rows before rendering. Never let a minimum-size clamp overflow."""
     normal_width = _LABEL_COLUMNS[kind][0]
     wide = False
-    # Keep the conservative Helvetica max-width validation aligned with the
-    # browser schema validator; Calibri/Carlito advances are strictly narrower.
-    font = fitz.Font("helv")
+    # Align width validation with the actual Carlito-Regular font metrics used
+    # for rendering and mirrored in src/domain/report/schema.ts.
+    font = _get_textwriter_font("calibri")
     for record in records:
         raw = _raw_label(record)
         if len(raw) > 65:
             raise ValueError("Cable Label exceeds the 65 character limit")
-        if raw and not re.fullmatch(r"[A-Za-z0-9 #_/&().+:-]+", raw):
+        if raw and not re.fullmatch(r"[A-Za-z0-9 #_/&().+:,\[\]@-]+", raw):
             raise ValueError("Cable Label contains unsupported characters")
         # Match the schema's reservation for the optional LC prefix.
         prefixed = raw if raw.startswith("#") else "#" + raw

@@ -376,3 +376,57 @@ def test_mpo_four_digit_and_arbitrary_limits_render_complete_with_carlito(
                     clip=fitz.Rect(x1 - 3.5, y0, x1 + 0.5, y1),
                 )
                 assert min(tail.samples) < 128
+
+
+@pytest.mark.parametrize(
+    ("kind", "template", "limit"),
+    [
+        ("cat5e", "assets/M138-DE46-OOB-Cat5e.pdf", "TIA - Cat 5e Channel"),
+        ("lc", "assets/M138-DE46-D-P-cross-LC.pdf", "Link Validation"),
+        ("mpo", "assets/M138-DE46-P-A-MPO.pdf", "200GBASE-SR10"),
+    ],
+)
+def test_extended_32char_site_and_ascii_labels_fit_carlito_bounds(
+    kind,
+    template,
+    limit,
+    tmp_path,
+):
+    """Verify 32-char Site with _ . / and extended ASCII labels render cleanly in Carlito."""
+    site = "DE46_M140/B2.1_ZONE_0123456789AB"
+    assert len(site) == 32
+    label = "#R01[A,B]@DE46_01/02"
+    output = tmp_path / f"{kind}-site32-ascii.pdf"
+    record = {
+        "id": "ext-1",
+        "cable_label": label,
+        "cable_number": label.lstrip("#"),
+        "limit": limit,
+        "result": "PASS",
+        "length": 12.5,
+        "next_margin": 11.2,
+        "date_time": "15-05-2026 09:00:00 AM",
+    }
+
+    edit_report(ROOT / template, output, [record], site)
+    with fitz.open(output) as document:
+        assert document.is_repaired is False
+        p1_spans = _text_spans(document[0])
+        summary_spans = _text_spans(document[-1])
+
+        site_header = [s for s in p1_spans if s["text"] == f"Site:  {site}"]
+        assert len(site_header) == 1
+        assert "Carlito" in site_header[0]["font"]
+        assert site_header[0]["bbox"][2] <= 210.0
+        assert MIN_READABLE_SIZE <= site_header[0]["size"] <= 8.0
+
+        site_summary = [s for s in summary_spans if s["text"] == f"Total for Site: {site}"]
+        assert len(site_summary) == 1
+        assert "Carlito" in site_summary[0]["font"]
+        assert site_summary[0]["bbox"][2] <= 215.0
+        assert MIN_READABLE_SIZE <= site_summary[0]["size"] <= 8.0
+
+        label_spans = [s for s in p1_spans if s["text"] == label]
+        assert len(label_spans) == 1
+        assert "Carlito" in label_spans[0]["font"]
+        assert MIN_READABLE_SIZE <= label_spans[0]["size"] <= 8.0

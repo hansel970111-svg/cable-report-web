@@ -8,33 +8,47 @@ import { isValidSite, normalizeSite } from './site';
 export const REPORT_FIELD_LIMITS = Object.freeze({
   cableLabel: 65,
   cableNumber: 65,
-  site: 18,
+  site: 32,
   limit: 20,
   length: 99_999.9,
   nextMargin: 99.9,
 });
 
-const CABLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9 #_\/&().+:_-]+$/;
+const CABLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9 #_/&().+:,\[\]@-]+$/;
 const HAS_ALPHANUMERIC_PATTERN = /[A-Za-z0-9]/;
 const CABLE_IDENTIFIER_MESSAGE =
-  'Cable Label 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + :。';
+  'Cable Label 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
 
-// The wide PDF layout reserves 202 pt at 5.5 pt minimum. These are the
-// Helvetica advance widths in thousandths of an em (pdf_engine/layout.py).
-// Keep validation deterministic on server, browser and desktop.
+// The wide PDF layout reserves 202 pt at 5.5 pt minimum. These are the actual
+// Carlito-Regular advance widths in thousandths of an em (fonts/Carlito-Regular.ttf,
+// aligned with pdf_engine/layout.py). Keep validation deterministic on server,
+// browser and desktop.
 const LABEL_ADVANCES = new Map(
   ([
-    ['0123456789abdeghnopquL#_', 556], ['cksvxyzJ', 500], ['ftI /.:', 278],
-    ['ijl', 222], ['mM', 833], ['r()-', 333], ['wCDHNRU', 722],
-    ['ABEKPSVXY&', 667], ['FTZ', 611], ['GOQ', 778], ['W', 944], ['+', 584],
+    [' ', 226.1], ['il', 229.5], ['j', 239.3], [',', 249.5],
+    ['I', 252.0], ['.', 252.4], [':', 267.6], ['()', 303.2],
+    ['f', 305.2], ['-', 306.2], ['[]', 306.6], ['J', 318.8],
+    ['t', 335.0], ['r', 348.6], ['/', 386.2], ['s', 391.1],
+    ['z', 395.0], ['L', 420.4], ['c', 422.9], ['x', 433.1],
+    ['v', 451.7], ['y', 452.6], ['k', 454.6], ['FS', 459.5],
+    ['Z', 468.3], ['g', 470.7], ['a', 479.0], ['TY', 487.3],
+    ['E', 488.3], ['e', 497.6], ['#_+', 498.0], ['0123456789', 506.8],
+    ['P', 516.6], ['X', 519.0], ['K', 519.5], ['bdhnpqu', 525.4],
+    ['o', 527.3], ['C', 533.2], ['R', 543.0], ['B', 543.9],
+    ['V', 567.4], ['A', 578.6], ['D', 615.2], ['H', 623.0],
+    ['G', 630.9], ['U', 641.6], ['N', 645.5], ['O', 662.1],
+    ['Q', 672.9], ['&', 682.1], ['w', 714.8], ['m', 798.8],
+    ['M', 855.0], ['W', 889.6], ['@', 894.0],
   ] as const).flatMap(([characters, width]) =>
     [...characters].map(char => [char, width] as const)),
 );
 
-function fitsLabelColumn(value: string): boolean {
+const CARLITO_HASH_ADVANCE = 498.0;
+
+export function fitsLabelColumn(value: string): boolean {
   // LC automatically prepends #. Reserve it here so isolated editor validation
   // has the same guarantee as a complete draft, even without the cable type.
-  let advance = value.startsWith('#') ? 0 : 556;
+  let advance = value.startsWith('#') ? 0 : CARLITO_HASH_ADVANCE;
   for (const char of value) {
     advance += LABEL_ADVANCES.get(char) ?? 0;
     if (advance * 5.5 > 202_000) return false;
@@ -59,7 +73,7 @@ export const CableNumberSchema = z.string()
   .max(REPORT_FIELD_LIMITS.cableNumber, `Cable Number 不能超过 ${REPORT_FIELD_LIMITS.cableNumber} 个字符。`)
   .regex(
     CABLE_IDENTIFIER_PATTERN,
-    'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + :。',
+    'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。',
   )
   .refine(
     value => HAS_ALPHANUMERIC_PATTERN.test(value),
@@ -71,7 +85,7 @@ export const ReportSiteSchema = z.string()
   .pipe(z.string()
     .min(1, '项目号 (Site) 不能为空。')
     .max(REPORT_FIELD_LIMITS.site, `项目号 (Site) 不能超过 ${REPORT_FIELD_LIMITS.site} 个字符。`)
-    .refine(isValidSite, '项目号 (Site) 仅支持英文字母、数字、空格、冒号和连字符。'));
+    .refine(isValidSite, '项目号 (Site) 仅支持英文字母、数字、空格及 : - _ . /。'));
 
 const ReportLimitSchema = z.string()
   .trim()
@@ -79,7 +93,7 @@ const ReportLimitSchema = z.string()
   .max(REPORT_FIELD_LIMITS.limit, `测试标准 (Limit) 不能超过 ${REPORT_FIELD_LIMITS.limit} 个字符。`)
   .regex(
     CABLE_IDENTIFIER_PATTERN,
-    '测试标准 (Limit) 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + :。',
+    '测试标准 (Limit) 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。',
   )
   .refine(
     value => HAS_ALPHANUMERIC_PATTERN.test(value),
@@ -92,6 +106,13 @@ export const CableTypeSchema: z.ZodType<CableType> = z.enum([
   'Cat 5e', 'Cat 5e (Vertical Cabling)', 'LC', 'MPO',
 ]);
 
+const CableLengthIssueSchema = z.object({
+  code: z.enum(['LENGTH_MISSING', 'LENGTH_INVALID', 'LENGTH_AMBIGUOUS']),
+  message: z.string().min(1),
+  location: z.string().optional(),
+  rawValue: z.string().optional(),
+});
+
 export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
   id: z.string().min(1).max(200),
   cableLabel: CableLabelSchema,
@@ -101,6 +122,7 @@ export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
   length: z.number().finite()
     .min(0, '线缆长度不能小于 0 m。')
     .max(REPORT_FIELD_LIMITS.length, `线缆长度不能超过 ${REPORT_FIELD_LIMITS.length} m。`),
+  lengthIssue: CableLengthIssueSchema.optional(),
   nextMargin: z.number().finite()
     .min(-REPORT_FIELD_LIMITS.nextMargin, `测试余量不能小于 -${REPORT_FIELD_LIMITS.nextMargin} dB。`)
     .max(REPORT_FIELD_LIMITS.nextMargin, `测试余量不能超过 ${REPORT_FIELD_LIMITS.nextMargin} dB。`),
@@ -114,7 +136,13 @@ export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
   records: z.array(CableRecordSchema).max(10_000, '报告记录不能超过 10000 条。'),
 }).superRefine((draft, context) => {
   draft.records.forEach((record, index) => {
-    if (record.result === 'PASS' && Number(record.length.toFixed(1)) === 0) {
+    if (record.lengthIssue) {
+      context.addIssue({
+        code: 'custom',
+        path: ['records', index, 'length'],
+        message: record.lengthIssue.message,
+      });
+    } else if (record.result === 'PASS' && Number(record.length.toFixed(1)) === 0) {
       context.addIssue({
         code: 'custom',
         path: ['records', index, 'length'],
@@ -150,8 +178,63 @@ function firstIssueMessage(result: z.ZodSafeParseResult<unknown>): string | null
   return result.error.issues[0]?.message ?? '报告数据无效，请检查后重试。';
 }
 
+export function fastCableLabelValidationMessage(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return 'Cable Label 不能为空。';
+  if (trimmed.length > REPORT_FIELD_LIMITS.cableLabel) {
+    return `Cable Label 不能超过 ${REPORT_FIELD_LIMITS.cableLabel} 个字符。`;
+  }
+  if (!CABLE_IDENTIFIER_PATTERN.test(trimmed)) return CABLE_IDENTIFIER_MESSAGE;
+  if (!HAS_ALPHANUMERIC_PATTERN.test(trimmed)) {
+    return 'Cable Label 至少要包含一个英文字母或数字。';
+  }
+  if (!fitsLabelColumn(trimmed)) {
+    return 'Cable Label 过宽，无法以至少 5.5 磅字号完整排入 PDF，请缩短标签。';
+  }
+  return null;
+}
+
 export function cableLabelValidationMessage(value: string): string | null {
-  return firstIssueMessage(CableLabelSchema.safeParse(value));
+  return fastCableLabelValidationMessage(value);
+}
+
+export function recordLengthValidationMessage(
+  record: Pick<CableRecord, 'length' | 'lengthIssue' | 'result'>,
+): string | null {
+  if (record.lengthIssue) return record.lengthIssue.message;
+  if (!Number.isFinite(record.length) || record.length < 0) {
+    return '线缆长度不能小于 0 m。';
+  }
+  if (record.length > REPORT_FIELD_LIMITS.length) {
+    return `线缆长度不能超过 ${REPORT_FIELD_LIMITS.length} m。`;
+  }
+  if (record.result === 'PASS' && Number(record.length.toFixed(1)) === 0) {
+    return '合格记录的线缆长度不能显示为 0 m。';
+  }
+  return null;
+}
+
+export function recordValidationMessage(
+  record: CableRecord,
+  cableType?: CableType,
+): string | null {
+  const lengthError = recordLengthValidationMessage(record);
+  if (lengthError !== null) return lengthError;
+  const labelError = fastCableLabelValidationMessage(record.cableLabel);
+  if (labelError !== null) return labelError;
+  if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
+  if (cableType === 'Cat 5e' || cableType === 'Cat 5e (Vertical Cabling)') {
+    if (record.limit !== 'TIA - Cat 5e Channel') {
+      return 'Cat 5e 测试标准必须为 TIA - Cat 5e Channel。';
+    }
+  } else if (cableType === 'LC') {
+    if (record.limit !== 'Link Validation') {
+      return 'LC 测试标准必须为 Link Validation。';
+    }
+  } else if (cableType === 'MPO' && !MPO_LIMIT_PATTERN.test(record.limit)) {
+    return 'MPO 测试标准必须为 1–4 位数字加 GBASE-SR10。';
+  }
+  return null;
 }
 
 export function siteValidationMessage(value: string): string | null {

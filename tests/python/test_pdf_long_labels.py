@@ -115,7 +115,7 @@ def test_cat_label_fitting_normal_column_preserves_template_geometry(tmp_path):
 
 @pytest.mark.parametrize("label, reason", [
     ("0" * 66, "65 character"),
-    ("#" + "W" * 39, "width"),
+    ("#" + "W" * 41, "width"),
     ("#00001234-R03_0001/07(中文)", "unsupported characters"),
 ])
 def test_engine_rejects_unprintable_label_before_saving(tmp_path, label, reason):
@@ -124,3 +124,29 @@ def test_engine_rejects_unprintable_label_before_saving(tmp_path, label, reason)
         edit_report(ASSETS / "M138-DE46-D-P-cross-LC.pdf", output,
                     [_record(label, "Link Validation")], "EX-00")
     assert not output.exists()
+
+
+def test_carlito_width_boundary_and_extended_ascii_symbols_render_cleanly(tmp_path):
+    output = tmp_path / "carlito-boundary.pdf"
+    boundary_label = "#" + "W" * 40
+    extended_label = "#R01[A,B]@rack_01/02"
+    records = [
+        _record(boundary_label, "Link Validation", 0),
+        _record(extended_label, "Link Validation", 1),
+    ]
+    result = edit_report(
+        ASSETS / "M138-DE46-D-P-cross-LC.pdf",
+        output,
+        records,
+        "DE46_M140/B2.1_ZONE_0123456789AB",
+    )
+    assert result.records == 2
+    with fitz.open(output) as doc:
+        spans = _spans(doc[0])
+        for expected in (boundary_label, extended_label):
+            matched = [s for s in spans if s["text"] == expected]
+            assert len(matched) == 1
+            assert "Carlito" in matched[0]["font"]
+            assert 5.5 <= matched[0]["size"] <= 8.0
+            assert matched[0]["bbox"][2] <= 229.1
+            _assert_visible_ends(doc[0], matched[0])
