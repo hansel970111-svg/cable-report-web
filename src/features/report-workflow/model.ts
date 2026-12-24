@@ -48,7 +48,13 @@ export type DraftChange =
   | {
       kind: 'cable-labels';
       values: ReadonlyMap<string, string>;
+      lengths?: ReadonlyMap<string, number>;
       deletedIds?: ReadonlySet<string>;
+    }
+  | {
+      kind: 'lengths';
+      values: ReadonlyMap<string, number>;
+      announcement?: string;
     }
   | { kind: 'delete'; id: string };
 

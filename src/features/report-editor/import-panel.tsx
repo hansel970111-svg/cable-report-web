@@ -20,7 +20,7 @@ const CABLE_TYPES: readonly CableType[] = [
   'LC',
   'MPO',
 ];
-const SITE_INPUT_PATTERN = String.raw`[A-Za-z0-9: \-]+`;
+const SITE_INPUT_PATTERN = String.raw`[A-Za-z0-9: _./\-]+`;
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -159,7 +159,7 @@ export function ImportPanel({
                 ref={fileInputRef}
                 id="report-excel-file"
                 type="file"
-                accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroenabled.12"
                 onChange={event => onFileChange(event.target.files?.[0] ?? null)}
               />
               {file !== null && (

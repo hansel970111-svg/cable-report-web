@@ -466,7 +466,136 @@ main {
 }
 
 .report-preview-content {
+  display: grid;
+  gap: 0.75rem;
   min-width: 0;
+}
+
+.report-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--muted) 55%, var(--card));
+  padding: 0.55rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+.report-summary-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  padding: 0.15rem 0.6rem;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-summary-chip-pass strong {
+  color: oklch(0.42 0.14 150);
+}
+
+.report-summary-chip-fail strong {
+  color: oklch(0.48 0.17 45);
+}
+
+.report-summary-chip-error {
+  border-color: oklch(0.7 0.17 25);
+  background: oklch(0.97 0.025 25);
+  color: oklch(0.43 0.18 25);
+}
+
+.report-summary-mpo-note {
+  color: var(--muted-foreground);
+  font-size: 0.74rem;
+}
+
+.report-preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.report-filter-group,
+.report-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.report-search-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 11rem;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.report-search-icon {
+  pointer-events: none;
+  position: absolute;
+  left: 0.6rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  color: var(--muted-foreground);
+}
+
+.report-search-input {
+  width: 100%;
+  min-width: 0;
+  height: 2rem;
+  padding-left: 2rem;
+  font-size: 0.82rem;
+}
+
+.report-bulk-length-panel {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--muted) 45%, var(--card));
+  padding: 0.75rem;
+}
+
+.report-bulk-length-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.report-bulk-field {
+  display: grid;
+  flex: 1 1 9.5rem;
+  min-width: 0;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.report-bulk-submit {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.report-bulk-length-hint {
+  color: var(--muted-foreground);
+  font-size: 0.76rem;
+  line-height: 1.4;
 }
 
 .virtual-record-table {
@@ -480,13 +609,13 @@ main {
 .virtual-record-grid {
   display: grid;
   grid-template-columns:
-    minmax(0, 0.45fr)
-    minmax(0, 1.1fr)
+    minmax(3.2rem, 0.6fr)
+    minmax(0, 1.35fr)
+    minmax(0, 1.4fr)
+    minmax(0, 0.55fr)
+    minmax(0, 0.85fr)
+    minmax(0, 0.75fr)
     minmax(0, 1.55fr)
-    minmax(0, 0.65fr)
-    minmax(0, 0.75fr)
-    minmax(0, 0.75fr)
-    minmax(0, 1.65fr)
     minmax(2.5rem, 0.45fr);
   align-items: center;
   width: 100%;
@@ -497,7 +626,7 @@ main {
 .virtual-record-grid > [role='columnheader'] {
   min-width: 0;
   overflow: hidden;
-  padding: 0.55rem 0.65rem;
+  padding: 0.45rem 0.6rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -541,9 +670,111 @@ main {
   background: var(--accent);
 }
 
+.virtual-record-row-error {
+  border-left: 3px solid var(--destructive);
+  background: color-mix(in oklab, var(--destructive) 6%, var(--card));
+}
+
+.virtual-record-row-highlighted {
+  outline: 2px solid oklch(0.55 0.18 250);
+  outline-offset: -2px;
+  background: color-mix(in oklab, oklch(0.72 0.13 250) 14%, var(--card));
+}
+
 .virtual-record-row-pending-delete {
   background: color-mix(in oklab, var(--destructive) 6%, var(--card));
   opacity: 0.68;
+}
+
+.record-sequence,
+.record-sequence-header {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.record-select-checkbox {
+  width: 0.85rem;
+  height: 0.85rem;
+  flex: none;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.record-label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.record-error-message {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--destructive);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.record-error-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex: none;
+}
+
+.record-length-button {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  border: 1px dashed transparent;
+  border-radius: var(--radius-sm);
+  padding: 0.1rem 0.3rem;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.record-length-button:hover {
+  border-color: var(--border);
+  background: var(--muted);
+}
+
+.record-length-button-error {
+  border-color: oklch(0.7 0.17 25);
+  background: oklch(0.97 0.03 25);
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.record-inline-length-editor {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.record-length-input {
+  width: 100%;
+  min-width: 3.4rem;
+  max-width: 5.5rem;
+  height: 1.85rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+  padding-inline: 0.4rem;
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.record-length-input[aria-invalid='true'] {
+  border-color: var(--destructive);
 }
 
 .record-pending-delete-label {
@@ -697,12 +928,31 @@ main {
     flex: 1 1 8.5rem;
   }
 
+  .report-summary-bar,
+  .report-preview-toolbar,
+  .report-bulk-length-controls {
+    width: 100%;
+  }
+
+  .report-search-box,
+  .report-bulk-field {
+    flex: 1 1 100%;
+  }
+
+  .report-bulk-submit {
+    width: 100%;
+  }
+
+  .report-bulk-submit > button {
+    width: 100%;
+  }
+
   .virtual-record-grid {
     grid-template-columns:
-      minmax(2rem, 0.5fr)
-      minmax(0, 1.3fr)
-      minmax(0, 2fr)
-      2.6rem;
+      minmax(2.75rem, 0.65fr)
+      minmax(0, 1.35fr)
+      minmax(0, 1.6fr)
+      2.4rem;
   }
 
   .virtual-record-grid .record-secondary {

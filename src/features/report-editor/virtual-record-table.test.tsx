@@ -69,7 +69,7 @@ describe('VirtualRecordTable', () => {
 
     for (const [value, message] of [
       ['#' + '0'.repeat(65), '不能超过 65 个字符'],
-      ['#' + 'W'.repeat(39), '过宽'],
+      ['#' + 'W'.repeat(41), '过宽'],
     ]) {
       await user.clear(input);
       await user.paste(value);
@@ -124,5 +124,40 @@ describe('VirtualRecordTable', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '删除线缆 #100' }));
     expect(onDelete).toHaveBeenCalledWith('record-1');
+  });
+
+  it('displays visible error highlights in read mode and supports single-row inline length editing', async () => {
+    const user = userEvent.setup();
+    const onUpdateRecordLength = vi.fn();
+    const records: CableRecord[] = [{
+      ...makeRecord(0),
+      length: 0,
+      lengthIssue: {
+        code: 'LENGTH_MISSING',
+        location: 'OOB!C2',
+        message: 'OOB!C2 缺少长度，请填写有效长度。',
+      },
+    }];
+    const { container } = render(
+      <VirtualRecordTable
+        records={records}
+        cableType="Cat 5e"
+        draftStore={createRecordDraftStore(records)}
+        editing={false}
+        onUpdateRecordLength={onUpdateRecordLength}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const row = container.querySelector('[data-record-id="record-1"]');
+    expect(row).toHaveAttribute('data-record-error', 'true');
+    expect(screen.getByText('OOB!C2 缺少长度，请填写有效长度。')).toBeVisible();
+    expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toHaveTextContent('缺长度');
+
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条长度' }));
+    const lengthInput = screen.getByLabelText('编辑第 1 条长度 (m)');
+    await user.type(lengthInput, '7.5{Enter}');
+
+    expect(onUpdateRecordLength).toHaveBeenCalledWith('record-1', 7.5);
   });
 });

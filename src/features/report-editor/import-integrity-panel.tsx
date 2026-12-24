@@ -57,6 +57,7 @@ function SheetReview({ sheet }: { sheet: Sheet }) {
     ['成功导入', sheet.imported],
     ['未匹配', sheet.unmatched],
     ['跳过', sheet.skipped],
+    ...(sheet.needsRepair ? [['待修复', sheet.needsRepair] as const] : []),
     ...(sheet.linked ? [['已关联（不重计）', sheet.linked] as const] : []),
     ...(sheet.inactive ? [['空分段槽', sheet.inactive] as const] : []),
   ] as const;
@@ -104,8 +105,9 @@ export const ImportIntegrityPanel = memo(function ImportIntegrityPanel({
   const { sheets } = integrity;
   if (!Array.isArray(sheets) || !sheets.length) return null;
   const partial = sheets.some(sheet => sheet.skipped > 0 || sheet.expanded > sheet.imported);
+  const repairable = sheets.some(sheet => (sheet.needsRepair ?? 0) > 0);
   const unmatched = sheets.some(sheet => sheet.unmatched > 0);
-  const needsReview = partial || unmatched || sheets.some(sheet => sheet.issues.length || sheet.omitted);
+  const needsReview = partial || repairable || unmatched || sheets.some(sheet => sheet.issues.length || sheet.omitted);
   return (
     <section
       aria-label="导入核对"
@@ -124,11 +126,13 @@ export const ImportIntegrityPanel = memo(function ImportIntegrityPanel({
       ) : needsReview && (
         <p role="status" className="mt-2 flex gap-2 rounded-md bg-amber-50 p-2 text-amber-950">
           <TriangleAlert className="size-5 shrink-0" aria-hidden="true" />
-          {partial
-            ? '部分数据未导入。生成报告前，请核对跳过的记录，确认是否缺少线缆或分段。'
-            : unmatched
-              ? '部分记录未匹配，请核对所选线缆类型。'
-              : '部分工作表有导入说明，请核对下列明细。'}
+          {repairable
+            ? '部分记录存在长度缺失、歧义或无效，已作为待修复草稿载入预览；请使用单行编辑或批量改长度修复（或删除）后再生成报告。'
+            : partial
+              ? '部分数据未导入。生成报告前，请核对跳过的记录，确认是否缺少线缆或分段。'
+              : unmatched
+                ? '部分记录未匹配，请核对所选线缆类型。'
+                : '部分工作表有导入说明，请核对下列明细。'}
         </p>
       )}
       <PagedList label="工作表" items={sheets}>

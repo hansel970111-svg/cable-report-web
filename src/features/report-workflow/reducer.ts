@@ -190,9 +190,11 @@ function applyCableLabelChanges(
   source: ReportDraft | null,
   values: ReadonlyMap<string, string>,
   deletedIds?: ReadonlySet<string>,
+  lengths?: ReadonlyMap<string, number>,
 ): WorkflowModel {
   const hasDeletes = deletedIds !== undefined && deletedIds.size > 0;
-  if (source === null || (values.size === 0 && !hasDeletes)) return model;
+  const hasLengths = lengths !== undefined && lengths.size > 0;
+  if (source === null || (values.size === 0 && !hasDeletes && !hasLengths)) return model;
 
   let changed = false;
   const records = [];
@@ -201,23 +203,29 @@ function applyCableLabelChanges(
       changed = true;
       continue;
     }
-    if (!values.has(record.id)) {
-      records.push(record);
-      continue;
+    let nextRecord = record;
+    if (values.has(record.id)) {
+      const rawCableLabel = values.get(record.id);
+      if (rawCableLabel !== undefined) {
+        const cableLabel = rawCableLabel.trim();
+        const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
+        if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
+          changed = true;
+          nextRecord = { ...nextRecord, cableLabel, cableNumber };
+        }
+      }
     }
-    const rawCableLabel = values.get(record.id);
-    if (rawCableLabel === undefined) {
-      records.push(record);
-      continue;
+    if (hasLengths && lengths.has(record.id)) {
+      const nextLength = lengths.get(record.id);
+      if (nextLength !== undefined && Number.isFinite(nextLength)
+          && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
+        changed = true;
+        const { lengthIssue: _cleared, ...rest } = nextRecord;
+        void _cleared;
+        nextRecord = { ...rest, length: nextLength };
+      }
     }
-    const cableLabel = rawCableLabel.trim();
-    const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
-    if (record.cableLabel === cableLabel && record.cableNumber === cableNumber) {
-      records.push(record);
-      continue;
-    }
-    changed = true;
-    records.push({ ...record, cableLabel, cableNumber });
+    records.push(nextRecord);
   }
   if (!changed) return model;
 
@@ -225,6 +233,35 @@ function applyCableLabelChanges(
   const draft = withDraftChanges(source, { revision, records });
   return {
     ...toReadyModel(model, draft, null),
+    revision,
+  };
+}
+
+function applyLengthChanges(
+  model: WorkflowModel,
+  source: ReportDraft | null,
+  values: ReadonlyMap<string, number>,
+  announcement?: string,
+): WorkflowModel {
+  if (source === null || values.size === 0) return model;
+
+  let changed = false;
+  const records = source.records.map(record => {
+    if (!values.has(record.id)) return record;
+    const nextLength = values.get(record.id);
+    if (nextLength === undefined || !Number.isFinite(nextLength)) return record;
+    if (record.length === nextLength && record.lengthIssue === undefined) return record;
+    changed = true;
+    const { lengthIssue: _cleared, ...rest } = record;
+    void _cleared;
+    return { ...rest, length: nextLength };
+  });
+  if (!changed) return model;
+
+  const revision = model.revision + 1;
+  const draft = withDraftChanges(source, { revision, records });
+  return {
+    ...toReadyModel(model, draft, announcement ?? null),
     revision,
   };
 }
@@ -263,7 +300,10 @@ function applyDraftChange(
         source,
         change.values,
         change.deletedIds,
+        change.lengths,
       );
+    case 'lengths':
+      return applyLengthChanges(model, source, change.values, change.announcement);
     case 'delete':
       return applyDelete(model, source, change.id);
   }
@@ -365,10 +405,16 @@ function handleImportSucceeded(
   draft.cableType = model.selection.cableType;
   // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
   const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
+  const repairableCount = draft.records.filter(
+    record => record.lengthIssue !== undefined,
+  ).length;
+  const baseMessage = repairableCount > 0
+    ? `已导入 ${draft.records.length} 条记录，其中 ${repairableCount} 条存在长度异常，修复或删除后方可生成报告。`
+    : `已导入 ${draft.records.length} 条记录。`;
   return toReadyModel(
     { ...model, draftIntegrity: action.integrity },
     draft,
-    `已导入 ${draft.records.length} 条记录。` + (warnings?.length
+    baseMessage + (warnings?.length
       ? `另有 ${warnings.length} 段因长度问题未导入。${warnings.slice(0, 3).join(' ')}`
       : ''),
   );

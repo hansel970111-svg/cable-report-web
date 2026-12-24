@@ -104,8 +104,8 @@ describe('ReportEditor import flow', () => {
 
     const siteInput = screen.getByLabelText('项目号 (Site)');
     expect(siteInput).toBeRequired();
-    expect(siteInput).toHaveAttribute('maxlength', '18');
-    expect(siteInput).toHaveAttribute('pattern', String.raw`[A-Za-z0-9: \-]+`);
+    expect(siteInput).toHaveAttribute('maxlength', '32');
+    expect(siteInput).toHaveAttribute('pattern', String.raw`[A-Za-z0-9: _./\-]+`);
     expect(siteInput).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
@@ -117,14 +117,14 @@ describe('ReportEditor import flow', () => {
     expect(services.importExcel).not.toHaveBeenCalled();
 
     await user.clear(siteInput);
-    await user.type(siteInput, 'DE46_1');
+    await user.type(siteInput, 'DE46*1');
     expect(siteInput).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('alert')).toHaveTextContent('仅支持英文字母');
     await user.click(screen.getByRole('button', { name: '加载并导入' }));
     expect(services.importExcel).not.toHaveBeenCalled();
 
     await user.clear(siteInput);
-    await user.type(siteInput, 'YYBX-OE38-00027');
+    await user.type(siteInput, 'DE46_M140/B2.1_00027');
     expect(siteInput).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -137,7 +137,7 @@ describe('ReportEditor import flow', () => {
 
     const siteInput = screen.getByLabelText('项目号 (Site)');
     await user.clear(siteInput);
-    await user.type(siteInput, 'DE46_1');
+    await user.type(siteInput, 'DE46*1');
 
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('alert')).toHaveTextContent('仅支持英文字母');
@@ -811,5 +811,140 @@ describe('Import integrity', () => {
     expect(screen.queryByRole('article', { name: 'Sheet0' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '工作表上一页' }));
     expect(screen.getByRole('article', { name: 'Sheet0' })).toBeVisible();
+  });
+});
+
+describe('Repairable drafts, bulk length editing, filtering, and anomaly navigation', () => {
+  function repairableResult(): ImportExcelResult {
+    return {
+      rows: [
+        {
+          cableNumber: 'ALPHA-1',
+          cableTypeText: '红',
+          length: 12,
+          dateTime: '10-07-2026 09:00:00 AM',
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 2, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+        {
+          cableNumber: 'BETA-2',
+          cableTypeText: '黄网',
+          length: null,
+          lengthIssue: {
+            code: 'LENGTH_MISSING',
+            location: 'OOB!C3',
+            message: 'OOB!C3 缺少长度，请填写有效长度。',
+          },
+          dateTime: '10-07-2026 09:01:00 AM',
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+        {
+          cableNumber: 'GAMMA-3',
+          cableTypeText: '红',
+          length: null,
+          lengthIssue: {
+            code: 'LENGTH_AMBIGUOUS',
+            location: 'OOB!C4',
+            message: 'OOB!C4 长度数值、区间或单位有歧义，请核对后填写唯一的长度和单位。',
+            rawValue: '1,500',
+          },
+          dateTime: '10-07-2026 09:02:00 AM',
+          sourceLabel: null,
+          bandwidth: null,
+          source: { sheetName: 'OOB', rowNumber: 4, expansionIndex: 0, rule: 'cat5e-oob' },
+        },
+      ],
+      metadata: {
+        sheetNames: ['OOB'],
+        repairableLengthCount: 2,
+        detectedColumns: { cableType: '线缆类型', cableNo: '线号', length: '线长' },
+        rule: 'cat5e-oob',
+      },
+    };
+  }
+
+  it('loads repairable drafts with summary counts, blocks generation until fixed, and supports exact bulk fill + filter/search/jump', async () => {
+    const user = userEvent.setup();
+    const services = makeServices({
+      importExcel: vi.fn(async () => repairableResult()),
+    });
+    const { container } = render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    // Summary bar shows accurate counts and strictly blocks generation
+    const summary = screen.getByRole('region', { name: '记录汇总' });
+    expect(summary).toHaveTextContent('总条数 3');
+    expect(summary).toHaveTextContent('PASS 2');
+    expect(summary).toHaveTextContent('FAIL 1');
+    expect(summary).toHaveTextContent('异常条数 2');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+
+    // Visible error highlights in non-editing state
+    expect(screen.getByText('OOB!C3 缺少长度，请填写有效长度。')).toBeVisible();
+    expect(container.querySelectorAll('[data-record-error="true"]')).toHaveLength(2);
+
+    // Quick filters & search
+    await user.click(screen.getByRole('button', { name: '仅异常 (2)' }));
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '3');
+    expect(screen.queryByText('#ALPHA-1')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '仅 FAIL (1)' }));
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '2');
+    expect(screen.getByText('#BETA-2(console)')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '全部 (3)' }));
+    await user.type(screen.getByLabelText('搜索 Cable Label'), 'GAMMA');
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '2');
+    expect(screen.getByText('#GAMMA-3')).toBeVisible();
+
+    // Jump to next anomaly resets search if needed and highlights row
+    await user.click(screen.getByRole('button', { name: '定位下一条异常' }));
+    expect(container.querySelector('[data-highlighted-record="true"]'))
+      .toHaveAttribute('data-record-id', 'OOB:3:0');
+
+    // Bulk length tool auto-opened on missing scope; fill exact 7 m for missing/anomalous rows
+    const bulkPanel = screen.getByRole('region', { name: '批量改长度工具' });
+    expect(bulkPanel).toBeVisible();
+    await user.type(screen.getByLabelText('批量目标长度 (m)'), '7');
+    await user.click(screen.getByRole('button', { name: '应用长度 (2 条)' }));
+
+    expect(screen.getByText('已将 2 条记录长度设为 7.0 m（精确值）。')).toBeVisible();
+    expect(summary).toHaveTextContent('异常条数 0');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it('supports single-row inline length repair, checked-row bulk edit, and ±3% jitter mode', async () => {
+    const user = userEvent.setup();
+    const services = makeServices({
+      importExcel: vi.fn(async () => repairableResult()),
+    });
+    render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    // Repair row 2 via single-row inline length editor
+    await user.click(screen.getByRole('button', { name: '编辑第 2 条长度' }));
+    await user.type(screen.getByLabelText('编辑第 2 条长度 (m)'), '8.5{Enter}');
+    expect(screen.getByRole('region', { name: '记录汇总' })).toHaveTextContent('异常条数 1');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+
+    // Check row 3 and bulk-apply with ±3% jitter mode on selected scope
+    await user.click(screen.getByLabelText('勾选第 3 条记录'));
+    await user.selectOptions(screen.getByLabelText('批量改长度范围'), 'selected');
+    await user.selectOptions(screen.getByLabelText('长度数值模式'), 'jitter');
+    expect(screen.getByText(/在输入值基础上叠加 ±3% 随机浮动/)).toBeVisible();
+    await user.type(screen.getByLabelText('批量目标长度 (m)'), '10');
+    await user.click(screen.getByRole('button', { name: '应用长度 (1 条)' }));
+
+    expect(screen.getByText('已将 1 条记录长度设为约 10.0 m（±3% 模拟浮动）。')).toBeVisible();
+    expect(screen.getByRole('region', { name: '记录汇总' })).toHaveTextContent('异常条数 0');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
   });
 });

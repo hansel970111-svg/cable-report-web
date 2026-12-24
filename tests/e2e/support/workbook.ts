@@ -35,3 +35,19 @@ export function makeMixedCat5eWorkbookBuffer(): Buffer {
 
   return Buffer.from(XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }));
 }
+
+export function makeRepairableCat5eWorkbookBuffer(): Buffer {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    workbook,
+    XLSX.utils.aoa_to_sheet([
+      ['线缆类型', '线号', '线长', 'Date & Time'],
+      ['红', 'A-01', 15, ''],
+      ['Cat 5e (Yellow)', 'B-02', '', ''],
+      ['红', 'C-03', '', ''],
+    ]),
+    'OOB',
+  );
+
+  return Buffer.from(XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }));
+}

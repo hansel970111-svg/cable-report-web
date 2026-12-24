@@ -43,6 +43,8 @@ export type UseReportWorkflowOptions = {
   createOperationId?: (kind: OperationKind) => string;
 };
 
+export type BulkLengthMode = 'exact' | 'jitter';
+
 export type ReportWorkflow = {
   model: WorkflowModel;
   state: WorkflowModel['state'];
@@ -57,7 +59,14 @@ export type ReportWorkflow = {
   applyCableLabels(
     values: ReadonlyMap<string, string>,
     deletedIds?: ReadonlySet<string>,
+    lengths?: ReadonlyMap<string, number>,
   ): void;
+  updateRecordLength(id: string, metres: number, mode?: BulkLengthMode): void;
+  applyBulkLength(
+    targetIds: ReadonlySet<string>,
+    metres: number,
+    mode: BulkLengthMode,
+  ): number;
   deleteRecord(id: string): void;
   importSelected(): Promise<void>;
   generateAndSave(): Promise<void>;
@@ -614,12 +623,16 @@ export function useReportWorkflow(
   const applyCableLabels = useCallback((
     values: ReadonlyMap<string, string>,
     deletedIds?: ReadonlySet<string>,
+    lengths?: ReadonlyMap<string, number>,
   ) => {
     const source = editableDraft(modelRef.current);
     const pendingDeletes = deletedIds && deletedIds.size > 0
       ? new Set(deletedIds)
       : undefined;
-    if (source === null || (values.size === 0 && !pendingDeletes)) return;
+    const validLengths = lengths && lengths.size > 0
+      ? new Map(lengths)
+      : undefined;
+    if (source === null || (values.size === 0 && !pendingDeletes && !validLengths)) return;
     const normalizedValues = new Map<string, string>();
     values.forEach((value, id) => normalizedValues.set(id, value.trim()));
     const hasDeletes = pendingDeletes !== undefined
@@ -634,17 +647,86 @@ export function useReportWorkflow(
             source.cableType,
           ));
     });
-    if (!hasDeletes && !hasLabelChanges) return;
+    const hasLengthChanges = validLengths !== undefined
+      && source.records.some(record => {
+        if (pendingDeletes?.has(record.id)) return false;
+        const nextLength = validLengths.get(record.id);
+        return nextLength !== undefined
+          && (record.length !== nextLength || record.lengthIssue !== undefined);
+      });
+    if (!hasDeletes && !hasLabelChanges && !hasLengthChanges) return;
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
       change: {
         kind: 'cable-labels',
         values: normalizedValues,
+        lengths: validLengths,
         deletedIds: pendingDeletes,
       },
     });
   }, [dispatch, invalidateForMutation]);
+
+  const computeAssignedLength = useCallback((
+    metres: number,
+    mode: BulkLengthMode,
+  ): number => {
+    if (mode === 'jitter') {
+      const jittered = metres * (0.97 + randomRef.current.next() * 0.06);
+      return Math.max(0.1, Number(jittered.toFixed(1)));
+    }
+    return Math.max(0.1, Number(metres.toFixed(1)));
+  }, []);
+
+  const updateRecordLength = useCallback((
+    id: string,
+    metres: number,
+    mode: BulkLengthMode = 'exact',
+  ) => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || !Number.isFinite(metres) || metres <= 0) return;
+    if (!source.records.some(record => record.id === id)) return;
+    const assigned = computeAssignedLength(metres, mode);
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'lengths',
+        values: new Map([[id, assigned]]),
+      },
+    });
+  }, [computeAssignedLength, dispatch, invalidateForMutation]);
+
+  const applyBulkLength = useCallback((
+    targetIds: ReadonlySet<string>,
+    metres: number,
+    mode: BulkLengthMode,
+  ): number => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || targetIds.size === 0 || !Number.isFinite(metres) || metres <= 0) {
+      return 0;
+    }
+    const values = new Map<string, number>();
+    for (const record of source.records) {
+      if (!targetIds.has(record.id)) continue;
+      values.set(record.id, computeAssignedLength(metres, mode));
+    }
+    if (values.size === 0) return 0;
+    const baseDisplay = Math.max(0.1, Number(metres.toFixed(1))).toFixed(1);
+    const announcement = mode === 'jitter'
+      ? `已将 ${values.size} 条记录长度设为约 ${baseDisplay} m（±3% 模拟浮动）。`
+      : `已将 ${values.size} 条记录长度设为 ${baseDisplay} m（精确值）。`;
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'lengths',
+        values,
+        announcement,
+      },
+    });
+    return values.size;
+  }, [computeAssignedLength, dispatch, invalidateForMutation]);
 
   const deleteRecord = useCallback((id: string) => {
     const source = editableDraft(modelRef.current);
@@ -747,6 +829,8 @@ export function useReportWorkflow(
     changeStartingDateTime,
     resequenceAllDateTimes,
     applyCableLabels,
+    updateRecordLength,
+    applyBulkLength,
     deleteRecord,
     importSelected: startImport,
     generateAndSave,
