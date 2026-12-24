@@ -49,6 +49,16 @@ for (const [char, width] of LABEL_ADVANCES) {
   if (code < 128) LABEL_ADVANCES_ASCII[code] = width;
 }
 
+// Bitmask flags for ASCII identifier validation:
+// bit 1 = allowed in CABLE_IDENTIFIER_PATTERN, bit 2 = ASCII alphanumeric.
+const IDENTIFIER_CHAR_FLAGS = new Uint8Array(128);
+for (let code = 48; code <= 57; code++) IDENTIFIER_CHAR_FLAGS[code] = 3; // 0-9
+for (let code = 65; code <= 90; code++) IDENTIFIER_CHAR_FLAGS[code] = 3; // A-Z
+for (let code = 97; code <= 122; code++) IDENTIFIER_CHAR_FLAGS[code] = 3; // a-z
+for (const char of ' #_/&().+:,[]@-') {
+  IDENTIFIER_CHAR_FLAGS[char.charCodeAt(0)] = 1;
+}
+
 const CARLITO_HASH_ADVANCE = 498.0;
 
 export function fitsLabelColumn(value: string): boolean {
@@ -195,15 +205,29 @@ const VALID_LENGTH_ISSUE_CODES = new Set<string>([
 
 export function fastCableLabelValidationMessage(value: string): string | null {
   const trimmed = value.trim();
-  if (trimmed.length === 0) return 'Cable Label 不能为空。';
-  if (trimmed.length > REPORT_FIELD_LIMITS.cableLabel) {
+  const length = trimmed.length;
+  if (length === 0) return 'Cable Label 不能为空。';
+  if (length > REPORT_FIELD_LIMITS.cableLabel) {
     return `Cable Label 不能超过 ${REPORT_FIELD_LIMITS.cableLabel} 个字符。`;
   }
-  if (!CABLE_IDENTIFIER_PATTERN.test(trimmed)) return CABLE_IDENTIFIER_MESSAGE;
-  if (!HAS_ALPHANUMERIC_PATTERN.test(trimmed)) {
+  let hasAlnum = false;
+  let advance = trimmed.charCodeAt(0) === 35 ? 0 : CARLITO_HASH_ADVANCE;
+  let fits = true;
+  for (let index = 0; index < length; index++) {
+    const code = trimmed.charCodeAt(index);
+    if (code >= 128) return CABLE_IDENTIFIER_MESSAGE;
+    const flags = IDENTIFIER_CHAR_FLAGS[code];
+    if (flags === 0) return CABLE_IDENTIFIER_MESSAGE;
+    if ((flags & 2) !== 0) hasAlnum = true;
+    if (fits) {
+      advance += LABEL_ADVANCES_ASCII[code];
+      if (advance * 5.5 > 202_000) fits = false;
+    }
+  }
+  if (!hasAlnum) {
     return 'Cable Label 至少要包含一个英文字母或数字。';
   }
-  if (!fitsLabelColumn(trimmed)) {
+  if (!fits) {
     return 'Cable Label 过宽，无法以至少 5.5 磅字号完整排入 PDF，请缩短标签。';
   }
   return null;
@@ -211,14 +235,24 @@ export function fastCableLabelValidationMessage(value: string): string | null {
 
 function fastCableNumberValidationMessage(value: string): string | null {
   const trimmed = value.trim();
-  if (trimmed.length === 0) return 'Cable Number 不能为空。';
-  if (trimmed.length > REPORT_FIELD_LIMITS.cableNumber) {
+  const length = trimmed.length;
+  if (length === 0) return 'Cable Number 不能为空。';
+  if (length > REPORT_FIELD_LIMITS.cableNumber) {
     return `Cable Number 不能超过 ${REPORT_FIELD_LIMITS.cableNumber} 个字符。`;
   }
-  if (!CABLE_IDENTIFIER_PATTERN.test(trimmed)) {
-    return 'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
+  let hasAlnum = false;
+  for (let index = 0; index < length; index++) {
+    const code = trimmed.charCodeAt(index);
+    if (code >= 128) {
+      return 'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
+    }
+    const flags = IDENTIFIER_CHAR_FLAGS[code];
+    if (flags === 0) {
+      return 'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
+    }
+    if ((flags & 2) !== 0) hasAlnum = true;
   }
-  if (!HAS_ALPHANUMERIC_PATTERN.test(trimmed)) {
+  if (!hasAlnum) {
     return 'Cable Number 至少要包含一个英文字母或数字。';
   }
   return null;
@@ -228,6 +262,12 @@ function fastLimitValidationMessage(
   value: string,
   cableType?: CableType,
 ): string | null {
+  // Fast path for the canonical template limits without trimming or RegExp work.
+  if (cableType === 'Cat 5e' || cableType === 'Cat 5e (Vertical Cabling)') {
+    if (value === 'TIA - Cat 5e Channel') return null;
+  } else if (cableType === 'LC') {
+    if (value === 'Link Validation') return null;
+  }
   const trimmed = value.trim();
   if (trimmed.length === 0) return '测试标准 (Limit) 不能为空。';
   if (trimmed.length > REPORT_FIELD_LIMITS.limit) {

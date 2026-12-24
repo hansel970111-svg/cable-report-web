@@ -197,37 +197,74 @@ function applyCableLabelChanges(
   if (source === null || (values.size === 0 && !hasDeletes && !hasLengths)) return model;
 
   let changed = false;
-  const records = [];
-  for (const record of source.records) {
-    if (hasDeletes && deletedIds.has(record.id)) {
-      changed = true;
-      continue;
-    }
-    let nextRecord = record;
-    if (values.has(record.id)) {
-      const rawCableLabel = values.get(record.id);
-      if (rawCableLabel !== undefined) {
-        const cableLabel = rawCableLabel.trim();
-        const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
-        if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
-          changed = true;
-          nextRecord = { ...nextRecord, cableLabel, cableNumber };
+  let records: ReportDraft['records'][number][];
+  if (!hasDeletes) {
+    let copied: ReportDraft['records'][number][] | null = null;
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      let nextRecord = record;
+      if (values.has(record.id)) {
+        const rawCableLabel = values.get(record.id);
+        if (rawCableLabel !== undefined) {
+          const cableLabel = rawCableLabel.trim();
+          const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
+          if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
+            changed = true;
+            nextRecord = { ...nextRecord, cableLabel, cableNumber };
+          }
         }
       }
-    }
-    if (hasLengths && lengths.has(record.id)) {
-      const nextLength = lengths.get(record.id);
-      if (nextLength !== undefined && Number.isFinite(nextLength)
-          && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
-        changed = true;
-        const { lengthIssue: _cleared, ...rest } = nextRecord;
-        void _cleared;
-        nextRecord = { ...rest, length: nextLength };
+      if (hasLengths && lengths.has(record.id)) {
+        const nextLength = lengths.get(record.id);
+        if (nextLength !== undefined && Number.isFinite(nextLength)
+            && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
+          changed = true;
+          const { lengthIssue: _cleared, ...rest } = nextRecord;
+          void _cleared;
+          nextRecord = { ...rest, length: nextLength };
+        }
+      }
+      if (nextRecord !== record) {
+        if (copied === null) copied = source.records.slice();
+        copied[index] = nextRecord;
       }
     }
-    records.push(nextRecord);
+    if (!changed || copied === null) return model;
+    records = copied;
+  } else {
+    records = [];
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      if (deletedIds.has(record.id)) {
+        changed = true;
+        continue;
+      }
+      let nextRecord = record;
+      if (values.has(record.id)) {
+        const rawCableLabel = values.get(record.id);
+        if (rawCableLabel !== undefined) {
+          const cableLabel = rawCableLabel.trim();
+          const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
+          if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
+            changed = true;
+            nextRecord = { ...nextRecord, cableLabel, cableNumber };
+          }
+        }
+      }
+      if (hasLengths && lengths.has(record.id)) {
+        const nextLength = lengths.get(record.id);
+        if (nextLength !== undefined && Number.isFinite(nextLength)
+            && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
+          changed = true;
+          const { lengthIssue: _cleared, ...rest } = nextRecord;
+          void _cleared;
+          nextRecord = { ...rest, length: nextLength };
+        }
+      }
+      records.push(nextRecord);
+    }
+    if (!changed) return model;
   }
-  if (!changed) return model;
 
   const revision = model.revision + 1;
   const draft = withDraftChanges(source, { revision, records });

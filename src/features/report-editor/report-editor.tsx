@@ -119,6 +119,9 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const draft = visibleDraft(state, workflow.model.recoverableDraft);
   const records = draft?.records ?? NO_RECORDS;
   const cableType = draft?.cableType;
+  const allRecordsVerifiedValid = workflow.canGenerate
+    && state.status === 'ready'
+    && state.draft === draft;
 
   const summary = useMemo(() => {
     let passCount = 0;
@@ -130,27 +133,37 @@ export function ReportEditor({ services }: ReportEditorProps) {
     const lengthAnomalyIds = new Set<string>();
     const errorById = new Map<string, string>();
 
-    for (let index = 0; index < records.length; index++) {
-      const record = records[index];
-      if (record.result === 'PASS') passCount++;
-      else failCount++;
-      if (!record.lengthIssue && Number.isFinite(record.length)) {
-        totalLength += record.length;
+    if (allRecordsVerifiedValid) {
+      for (let index = 0; index < records.length; index++) {
+        const record = records[index];
+        if (record.result === 'PASS') passCount++;
+        else failCount++;
+        if (Number.isFinite(record.length)) totalLength += record.length;
+        if (record.timeSource === 'imported') importedTimeCount++;
       }
-      if (record.timeSource === 'imported') importedTimeCount++;
-      const lengthError = recordLengthValidationMessage(record);
-      if (lengthError !== null) {
-        lengthAnomalyIds.add(record.id);
-        anomalyIds.add(record.id);
-        anomalyOrder.push(record.id);
-        errorById.set(record.id, lengthError);
-        continue;
-      }
-      const otherError = recordNonLengthValidationMessage(record, cableType);
-      if (otherError !== null) {
-        anomalyIds.add(record.id);
-        anomalyOrder.push(record.id);
-        errorById.set(record.id, otherError);
+    } else {
+      for (let index = 0; index < records.length; index++) {
+        const record = records[index];
+        if (record.result === 'PASS') passCount++;
+        else failCount++;
+        if (!record.lengthIssue && Number.isFinite(record.length)) {
+          totalLength += record.length;
+        }
+        if (record.timeSource === 'imported') importedTimeCount++;
+        const lengthError = recordLengthValidationMessage(record);
+        if (lengthError !== null) {
+          lengthAnomalyIds.add(record.id);
+          anomalyIds.add(record.id);
+          anomalyOrder.push(record.id);
+          errorById.set(record.id, lengthError);
+          continue;
+        }
+        const otherError = recordNonLengthValidationMessage(record, cableType);
+        if (otherError !== null) {
+          anomalyIds.add(record.id);
+          anomalyOrder.push(record.id);
+          errorById.set(record.id, otherError);
+        }
       }
     }
 
@@ -164,7 +177,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
       lengthAnomalyIds,
       errorById,
     };
-  }, [cableType, records]);
+  }, [allRecordsVerifiedValid, cableType, records]);
 
   const filteredView = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
