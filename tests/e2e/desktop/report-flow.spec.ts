@@ -31,7 +31,7 @@ const REPORT_CASES: readonly ReportCase[] = [
     cableType: 'Cat 5e',
     fixture: 'cat5e-oob.xlsx',
     editedLabel: '#E2E-CAT5E',
-    expectedPages: 1,
+    expectedPages: 2,
     expectedRecords: 1,
   },
   {
@@ -47,7 +47,7 @@ const REPORT_CASES: readonly ReportCase[] = [
     cableType: 'MPO',
     fixture: 'mpo.xlsx',
     editedLabel: '#E2E-MPO',
-    expectedPages: 1,
+    expectedPages: 2,
     expectedRecords: 1,
   },
 ] as const;
@@ -90,10 +90,19 @@ function verifyPdfWithPyMuPDF(
     'lines = [line.strip() for line in text.splitlines() if line.strip()]',
     'summary = lines[max(i for i, line in enumerate(lines) if line == "Total for Selected Reports") + 1:]',
     'totals = [int(line) for line in summary if line.isdigit()]',
-    'value = {"pages": document.page_count, "edited": sys.argv[2] in labels, "records": sum(totals[:2])}',
+    'embedded_fonts = {font[3] for page in document for font in page.get_fonts(full=True)}',
+    'span_fonts = {span.get("font", "") for page in document for block in page.get_text("dict").get("blocks", []) for line in block.get("lines", []) for span in line.get("spans", [])}',
+    'value = {',
+    '  "pages": document.page_count,',
+    '  "edited": sys.argv[2] in labels,',
+    '  "records": sum(totals[:2]),',
+    '  "hasCarlitoEmbedded": any("carlito" in name.lower() for name in embedded_fonts),',
+    '  "hasCarlitoSpan": any("carlito" in name.lower() for name in span_fonts),',
+    '  "hasHelveticaSpan": any("helv" in name.lower() for name in span_fonts),',
+    '}',
     'document.close()',
     'print(json.dumps(value))',
-  ].join('; ');
+  ].join('\n');
   const result = spawnSync(
     python,
     ['-c', source, pdfPath, reportCase.editedLabel],
@@ -113,6 +122,9 @@ function verifyPdfWithPyMuPDF(
     pages: reportCase.expectedPages,
     edited: true,
     records: reportCase.expectedRecords,
+    hasCarlitoEmbedded: true,
+    hasCarlitoSpan: true,
+    hasHelveticaSpan: false,
   });
 }
 
