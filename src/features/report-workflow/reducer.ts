@@ -400,14 +400,15 @@ function handleImportSucceeded(
   const draft = withDraftChanges(action.draft, {
     revision: model.revision,
     site: model.selection.site,
-    records: action.draft.records.map(record => ({ ...record })),
+    records: action.draft.records,
   });
   draft.cableType = model.selection.cableType;
   // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
   const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
-  const repairableCount = draft.records.filter(
-    record => record.lengthIssue !== undefined,
-  ).length;
+  let repairableCount = 0;
+  for (let index = 0; index < draft.records.length; index++) {
+    if (draft.records[index].lengthIssue !== undefined) repairableCount++;
+  }
   const baseMessage = repairableCount > 0
     ? `已导入 ${draft.records.length} 条记录，其中 ${repairableCount} 条存在长度异常，修复或删除后方可生成报告。`
     : `已导入 ${draft.records.length} 条记录。`;
@@ -430,10 +431,12 @@ function handleGenerateStarted(
   if (source.revision !== model.revision || action.snapshot.revision !== model.revision) {
     return model;
   }
-  if (!ReportDraftSchema.safeParse(source).success) return model;
   if (action.snapshot.cableType !== model.selection.cableType) return model;
   if (action.snapshot.site !== model.selection.site) return model;
-  if (!ReportDraftSchema.safeParse(action.snapshot).success) return model;
+  if (!ReportDraftSchema.safeParse(source).success) return model;
+  if (action.snapshot !== source && reportDraftValidationMessage(action.snapshot) !== null) {
+    return model;
+  }
 
   const snapshot = createReportSnapshot(source);
   return {

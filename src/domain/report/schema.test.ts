@@ -189,4 +189,32 @@ describe('report contracts', () => {
     expect(reportDraftValidationMessage(source))
       .toBe('第 1 条记录：Cable Label 不能为空。');
   });
+
+  it('validates 10,000-row drafts natively in parity with ReportDraftSchema', () => {
+    const largeDraft: ReportDraft = {
+      revision: 1,
+      cableType: 'Cat 5e',
+      site: 'DE46',
+      records: Array.from({ length: 10_000 }, (_, index) => ({
+        id: `OOB:${index + 2}:0`,
+        cableLabel: `#${index + 1}`,
+        cableNumber: String(index + 1),
+        limit: 'TIA - Cat 5e Channel',
+        result: 'PASS' as const,
+        length: 20,
+        nextMargin: 10,
+        dateTime: '10-07-2026 09:00:00 AM',
+      })),
+    };
+
+    expect(reportDraftValidationMessage(largeDraft)).toBeNull();
+
+    largeDraft.records[9_999] = {
+      ...largeDraft.records[9_999],
+      dateTime: 'invalid date',
+    };
+    expect(reportDraftValidationMessage(largeDraft))
+      .toBe('第 10000 条记录：测试时间格式无效。');
+    expect(ReportDraftSchema.safeParse(largeDraft).success).toBe(false);
+  });
 });

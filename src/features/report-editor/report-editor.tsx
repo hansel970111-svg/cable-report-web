@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input';
 import type { ReportDraft } from '@/domain/report/model';
 import {
   recordLengthValidationMessage,
-  recordValidationMessage,
+  recordNonLengthValidationMessage,
   siteValidationMessage,
 } from '@/domain/report/schema';
 import { UpdateDialog } from '@/features/app-update/update-dialog';
@@ -127,20 +127,29 @@ export function ReportEditor({ services }: ReportEditorProps) {
     const anomalyIds = new Set<string>();
     const anomalyOrder: string[] = [];
     const lengthAnomalyIds = new Set<string>();
+    const errorById = new Map<string, string>();
 
-    for (const record of records) {
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index];
       if (record.result === 'PASS') passCount++;
       else failCount++;
       if (!record.lengthIssue && Number.isFinite(record.length)) {
         totalLength += record.length;
       }
       if (record.timeSource === 'imported') importedTimeCount++;
-      if (recordLengthValidationMessage(record) !== null) {
+      const lengthError = recordLengthValidationMessage(record);
+      if (lengthError !== null) {
         lengthAnomalyIds.add(record.id);
-      }
-      if (recordValidationMessage(record, cableType) !== null) {
         anomalyIds.add(record.id);
         anomalyOrder.push(record.id);
+        errorById.set(record.id, lengthError);
+        continue;
+      }
+      const otherError = recordNonLengthValidationMessage(record, cableType);
+      if (otherError !== null) {
+        anomalyIds.add(record.id);
+        anomalyOrder.push(record.id);
+        errorById.set(record.id, otherError);
       }
     }
 
@@ -152,11 +161,19 @@ export function ReportEditor({ services }: ReportEditorProps) {
       anomalyIds,
       anomalyOrder,
       lengthAnomalyIds,
+      errorById,
     };
   }, [cableType, records]);
 
   const filteredView = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    if (filterMode === 'all' && query.length === 0) {
+      return {
+        filteredRecords: records,
+        originalIndices: undefined as readonly number[] | undefined,
+      };
+    }
+
     const filteredRecords: ReportDraft['records'][number][] = [];
     const originalIndices: number[] = [];
 
@@ -210,10 +227,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
     shellRef.current?.setAttribute('data-cable-editor-ready', 'true');
   }, []);
 
-  useEffect(() => {
-    if (!editing) draftStore.reset(records);
-  }, [draftStore, editing, records]);
-
   const bulkPanelOpen = bulkPanelOverride ?? (summary.lengthAnomalyIds.size > 0);
 
   // Execute deferred scroll after filter/search resets to reveal a jumped anomaly.
@@ -230,10 +243,10 @@ export function ReportEditor({ services }: ReportEditorProps) {
   }, [filteredView.filteredRecords]);
 
   const leaveEditing = useCallback(() => {
-    draftStore.reset(records);
+    draftStore.clear();
     setPendingDeletes(new Set());
     setEditing(false);
-  }, [draftStore, records]);
+  }, [draftStore]);
 
   const resetPreviewControls = useCallback(() => {
     setFilterMode('all');
@@ -346,28 +359,27 @@ export function ReportEditor({ services }: ReportEditorProps) {
   }, [bulkLengthInput, bulkLengthMode, bulkScope, resolveBulkTargetIds, workflow]);
 
   const handleSaveBatchEditing = useCallback(() => {
-    const labelSnapshot = draftStore.snapshot();
-    const lengthSnapshot = draftStore.lengthSnapshot();
+    const labelSnapshot = draftStore.dirtyLabelSnapshot();
+    const lengthSnapshot = draftStore.dirtyLengthSnapshot();
     const parsedLengths = new Map<string, number>();
-    for (const record of records) {
-      if (pendingDeletes.has(record.id)) continue;
-      const rawLength = lengthSnapshot.get(record.id);
-      if (rawLength === undefined) continue;
-      const initial = record.lengthIssue ? '' : record.length.toFixed(1);
-      if (rawLength === initial && !record.lengthIssue) continue;
-      const parsed = parseEditableLength(rawLength);
-      if ('metres' in parsed) {
-        parsedLengths.set(record.id, parsed.metres);
-      }
+    if (lengthSnapshot.size > 0) {
+      lengthSnapshot.forEach((rawLength, id) => {
+        if (pendingDeletes.has(id)) return;
+        const parsed = parseEditableLength(rawLength);
+        if ('metres' in parsed) {
+          parsedLengths.set(id, parsed.metres);
+        }
+      });
     }
     workflow.applyCableLabels(
       labelSnapshot,
       pendingDeletes,
       parsedLengths.size > 0 ? parsedLengths : undefined,
     );
+    draftStore.clear();
     setPendingDeletes(new Set());
     setEditing(false);
-  }, [draftStore, pendingDeletes, records, workflow]);
+  }, [draftStore, pendingDeletes, workflow]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -477,7 +489,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
               editing={editing}
               canGenerate={workflow.canGenerate}
               onBeginEditing={() => {
-                draftStore.reset(records);
+                draftStore.clear();
                 setPendingDeletes(new Set());
                 setEditing(true);
               }}
@@ -705,6 +717,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
                 draftStore={draftStore}
                 editing={editing}
                 pendingDeletes={editing ? pendingDeletes : undefined}
+                recordErrors={summary.errorById}
                 selectedIds={validSelectedIds}
                 highlightedRecordId={highlightedRecordId}
                 onToggleSelect={toggleSelectRecord}

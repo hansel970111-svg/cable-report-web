@@ -30,6 +30,7 @@ export type VirtualRecordTableProps = {
   draftStore: RecordDraftStore;
   editing: boolean;
   pendingDeletes?: ReadonlySet<string>;
+  recordErrors?: ReadonlyMap<string, string>;
   originalIndices?: readonly number[];
   selectedIds?: ReadonlySet<string>;
   highlightedRecordId?: string | null;
@@ -75,6 +76,8 @@ function lengthIssueBadgeText(record: CableRecord): string {
   }
 }
 
+const NOOP_UNSUBSCRIBE = () => undefined;
+
 type VirtualRecordRowProps = {
   record: CableRecord;
   cableType?: CableType;
@@ -85,6 +88,7 @@ type VirtualRecordRowProps = {
   draftStore: RecordDraftStore;
   editing: boolean;
   pendingDelete: boolean;
+  precomputedError?: string | null;
   selected: boolean;
   selectable: boolean;
   highlighted: boolean;
@@ -103,6 +107,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   draftStore,
   editing,
   pendingDelete,
+  precomputedError,
   selected,
   selectable,
   highlighted,
@@ -111,23 +116,25 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   onDelete,
 }: VirtualRecordRowProps) {
   const subscribe = useCallback(
-    (listener: () => void) => draftStore.subscribe(record.id, listener),
-    [draftStore, record.id],
+    (listener: () => void) => (editing ? draftStore.subscribe(record.id, listener) : NOOP_UNSUBSCRIBE),
+    [draftStore, editing, record.id],
   );
   const getSnapshot = useCallback(
-    () => draftStore.get(record.id) ?? record.cableLabel,
-    [draftStore, record.cableLabel, record.id],
+    () => (editing ? (draftStore.get(record.id) ?? record.cableLabel) : record.cableLabel),
+    [draftStore, editing, record.cableLabel, record.id],
   );
   const cableLabel = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const subscribeLength = useCallback(
-    (listener: () => void) => draftStore.subscribeLength(record.id, listener),
-    [draftStore, record.id],
+    (listener: () => void) => (editing ? draftStore.subscribeLength(record.id, listener) : NOOP_UNSUBSCRIBE),
+    [draftStore, editing, record.id],
   );
   const getLengthSnapshot = useCallback(
-    () => draftStore.getLength(record.id)
-      ?? (record.lengthIssue ? '' : record.length.toFixed(1)),
-    [draftStore, record.id, record.length, record.lengthIssue],
+    () => (editing
+      ? (draftStore.getLength(record.id)
+        ?? (record.lengthIssue ? '' : record.length.toFixed(1)))
+      : ''),
+    [draftStore, editing, record.id, record.length, record.lengthIssue],
   );
   const draftLength = useSyncExternalStore(
     subscribeLength,
@@ -143,7 +150,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   const errorId = `${inputId}-error`;
   const lengthInputId = `cable-length-${record.id}`;
 
-  const labelValidationMessage = pendingDelete
+  const labelValidationMessage = !editing || pendingDelete
     ? null
     : cableLabelValidationMessage(cableLabel);
 
@@ -158,7 +165,9 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
 
   const readValidationMessage = pendingDelete || editing
     ? null
-    : recordValidationMessage(record, cableType);
+    : (precomputedError !== undefined
+      ? precomputedError
+      : recordValidationMessage(record, cableType));
 
   const rowErrorMessage = editing
     ? labelValidationMessage ?? editingLengthValidationMessage
@@ -429,12 +438,13 @@ export function VirtualRecordTable({
   draftStore,
   editing,
   pendingDeletes,
+  recordErrors,
   originalIndices,
   selectedIds,
   highlightedRecordId,
   viewportHeight = 560,
   rowHeight = 56,
-  overscan = 20,
+  overscan = 8,
   tableRef,
   onToggleSelect,
   onToggleSelectAllVisible,
@@ -539,6 +549,7 @@ export function VirtualRecordTable({
                 draftStore={draftStore}
                 editing={editing}
                 pendingDelete={Boolean(editing && pendingDeletes?.has(record.id))}
+                precomputedError={recordErrors ? (recordErrors.get(record.id) ?? null) : undefined}
                 selected={Boolean(selectedIds?.has(record.id))}
                 selectable={selectable}
                 highlighted={highlightedRecordId === record.id}

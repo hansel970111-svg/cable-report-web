@@ -635,26 +635,31 @@ export function useReportWorkflow(
     if (source === null || (values.size === 0 && !pendingDeletes && !validLengths)) return;
     const normalizedValues = new Map<string, string>();
     values.forEach((value, id) => normalizedValues.set(id, value.trim()));
-    const hasDeletes = pendingDeletes !== undefined
-      && source.records.some(record => pendingDeletes.has(record.id));
-    const hasLabelChanges = source.records.some(record => {
-      if (pendingDeletes?.has(record.id)) return false;
+    let hasChanges = false;
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      if (pendingDeletes?.has(record.id)) {
+        hasChanges = true;
+        break;
+      }
       const value = normalizedValues.get(record.id);
-      return value !== undefined
-        && (record.cableLabel !== value
-          || record.cableNumber !== cableNumberFromCableLabel(
-            value,
-            source.cableType,
-          ));
-    });
-    const hasLengthChanges = validLengths !== undefined
-      && source.records.some(record => {
-        if (pendingDeletes?.has(record.id)) return false;
-        const nextLength = validLengths.get(record.id);
-        return nextLength !== undefined
-          && (record.length !== nextLength || record.lengthIssue !== undefined);
-      });
-    if (!hasDeletes && !hasLabelChanges && !hasLengthChanges) return;
+      if (value !== undefined
+          && (record.cableLabel !== value
+            || record.cableNumber !== cableNumberFromCableLabel(
+              value,
+              source.cableType,
+            ))) {
+        hasChanges = true;
+        break;
+      }
+      const nextLength = validLengths?.get(record.id);
+      if (nextLength !== undefined
+          && (record.length !== nextLength || record.lengthIssue !== undefined)) {
+        hasChanges = true;
+        break;
+      }
+    }
+    if (!hasChanges) return;
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',

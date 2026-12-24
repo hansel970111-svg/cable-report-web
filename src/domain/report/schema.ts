@@ -43,14 +43,21 @@ const LABEL_ADVANCES = new Map(
     [...characters].map(char => [char, width] as const)),
 );
 
+const LABEL_ADVANCES_ASCII = new Float64Array(128);
+for (const [char, width] of LABEL_ADVANCES) {
+  const code = char.charCodeAt(0);
+  if (code < 128) LABEL_ADVANCES_ASCII[code] = width;
+}
+
 const CARLITO_HASH_ADVANCE = 498.0;
 
 export function fitsLabelColumn(value: string): boolean {
   // LC automatically prepends #. Reserve it here so isolated editor validation
   // has the same guarantee as a complete draft, even without the cable type.
-  let advance = value.startsWith('#') ? 0 : CARLITO_HASH_ADVANCE;
-  for (const char of value) {
-    advance += LABEL_ADVANCES.get(char) ?? 0;
+  let advance = value.charCodeAt(0) === 35 ? 0 : CARLITO_HASH_ADVANCE;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 128) advance += LABEL_ADVANCES_ASCII[code];
     if (advance * 5.5 > 202_000) return false;
   }
   return true;
@@ -173,10 +180,18 @@ export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
   });
 });
 
-function firstIssueMessage(result: z.ZodSafeParseResult<unknown>): string | null {
-  if (result.success) return null;
-  return result.error.issues[0]?.message ?? '报告数据无效，请检查后重试。';
-}
+const VALID_CABLE_TYPES = new Set<string>([
+  'Cat 5e',
+  'Cat 5e (Vertical Cabling)',
+  'LC',
+  'MPO',
+]);
+
+const VALID_LENGTH_ISSUE_CODES = new Set<string>([
+  'LENGTH_MISSING',
+  'LENGTH_INVALID',
+  'LENGTH_AMBIGUOUS',
+]);
 
 export function fastCableLabelValidationMessage(value: string): string | null {
   const trimmed = value.trim();
@@ -190,6 +205,50 @@ export function fastCableLabelValidationMessage(value: string): string | null {
   }
   if (!fitsLabelColumn(trimmed)) {
     return 'Cable Label 过宽，无法以至少 5.5 磅字号完整排入 PDF，请缩短标签。';
+  }
+  return null;
+}
+
+function fastCableNumberValidationMessage(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return 'Cable Number 不能为空。';
+  if (trimmed.length > REPORT_FIELD_LIMITS.cableNumber) {
+    return `Cable Number 不能超过 ${REPORT_FIELD_LIMITS.cableNumber} 个字符。`;
+  }
+  if (!CABLE_IDENTIFIER_PATTERN.test(trimmed)) {
+    return 'Cable Number 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
+  }
+  if (!HAS_ALPHANUMERIC_PATTERN.test(trimmed)) {
+    return 'Cable Number 至少要包含一个英文字母或数字。';
+  }
+  return null;
+}
+
+function fastLimitValidationMessage(
+  value: string,
+  cableType?: CableType,
+): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return '测试标准 (Limit) 不能为空。';
+  if (trimmed.length > REPORT_FIELD_LIMITS.limit) {
+    return `测试标准 (Limit) 不能超过 ${REPORT_FIELD_LIMITS.limit} 个字符。`;
+  }
+  if (!CABLE_IDENTIFIER_PATTERN.test(trimmed)) {
+    return '测试标准 (Limit) 仅支持英文字母、数字、空格以及 # - _ / & ( ) . + : , [ ] @。';
+  }
+  if (!HAS_ALPHANUMERIC_PATTERN.test(trimmed)) {
+    return '测试标准 (Limit) 至少要包含一个英文字母或数字。';
+  }
+  if (cableType === 'Cat 5e' || cableType === 'Cat 5e (Vertical Cabling)') {
+    if (trimmed !== 'TIA - Cat 5e Channel') {
+      return 'Cat 5e 测试标准必须为 TIA - Cat 5e Channel。';
+    }
+  } else if (cableType === 'LC') {
+    if (trimmed !== 'Link Validation') {
+      return 'LC 测试标准必须为 Link Validation。';
+    }
+  } else if (cableType === 'MPO' && !MPO_LIMIT_PATTERN.test(trimmed)) {
+    return 'MPO 测试标准必须为 1–4 位数字加 GBASE-SR10。';
   }
   return null;
 }
@@ -214,43 +273,99 @@ export function recordLengthValidationMessage(
   return null;
 }
 
+export function recordNonLengthValidationMessage(
+  record: CableRecord,
+  cableType?: CableType,
+): string | null {
+  const labelError = fastCableLabelValidationMessage(record.cableLabel);
+  if (labelError !== null) return labelError;
+  if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
+  return fastLimitValidationMessage(record.limit, cableType);
+}
+
 export function recordValidationMessage(
   record: CableRecord,
   cableType?: CableType,
 ): string | null {
   const lengthError = recordLengthValidationMessage(record);
   if (lengthError !== null) return lengthError;
+  return recordNonLengthValidationMessage(record, cableType);
+}
+
+function fastDraftRecordValidationMessage(
+  record: CableRecord,
+  cableType: CableType,
+): string | null {
+  if (typeof record.id !== 'string' || record.id.length === 0 || record.id.length > 200) {
+    return '报告数据无效，请检查后重试。';
+  }
   const labelError = fastCableLabelValidationMessage(record.cableLabel);
   if (labelError !== null) return labelError;
+  const numberError = fastCableNumberValidationMessage(record.cableNumber);
+  if (numberError !== null) return numberError;
+  const limitError = fastLimitValidationMessage(record.limit, cableType);
+  if (limitError !== null) return limitError;
+  if (record.result !== 'PASS' && record.result !== 'FAIL') {
+    return '报告数据无效，请检查后重试。';
+  }
+  const lengthError = recordLengthValidationMessage(record);
+  if (lengthError !== null) return lengthError;
+  if (record.lengthIssue !== undefined) {
+    if (!VALID_LENGTH_ISSUE_CODES.has(record.lengthIssue.code)
+        || typeof record.lengthIssue.message !== 'string'
+        || record.lengthIssue.message.length === 0) {
+      return '报告数据无效，请检查后重试。';
+    }
+  }
+  if (!Number.isFinite(record.nextMargin)
+      || record.nextMargin < -REPORT_FIELD_LIMITS.nextMargin) {
+    return `测试余量不能小于 -${REPORT_FIELD_LIMITS.nextMargin} dB。`;
+  }
+  if (record.nextMargin > REPORT_FIELD_LIMITS.nextMargin) {
+    return `测试余量不能超过 ${REPORT_FIELD_LIMITS.nextMargin} dB。`;
+  }
   if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
-  if (cableType === 'Cat 5e' || cableType === 'Cat 5e (Vertical Cabling)') {
-    if (record.limit !== 'TIA - Cat 5e Channel') {
-      return 'Cat 5e 测试标准必须为 TIA - Cat 5e Channel。';
-    }
-  } else if (cableType === 'LC') {
-    if (record.limit !== 'Link Validation') {
-      return 'LC 测试标准必须为 Link Validation。';
-    }
-  } else if (cableType === 'MPO' && !MPO_LIMIT_PATTERN.test(record.limit)) {
-    return 'MPO 测试标准必须为 1–4 位数字加 GBASE-SR10。';
+  if (record.timeSource !== undefined
+      && record.timeSource !== 'imported'
+      && record.timeSource !== 'generated') {
+    return '报告数据无效，请检查后重试。';
   }
   return null;
 }
 
 export function siteValidationMessage(value: string): string | null {
-  return firstIssueMessage(ReportSiteSchema.safeParse(value));
+  const normalized = normalizeSite(value);
+  if (normalized.length === 0) return '项目号 (Site) 不能为空。';
+  if (normalized.length > REPORT_FIELD_LIMITS.site) {
+    return `项目号 (Site) 不能超过 ${REPORT_FIELD_LIMITS.site} 个字符。`;
+  }
+  if (!isValidSite(normalized)) {
+    return '项目号 (Site) 仅支持英文字母、数字、空格及 : - _ . /。';
+  }
+  return null;
 }
 
 export function reportDraftValidationMessage(draft: ReportDraft): string | null {
-  const result = ReportDraftSchema.safeParse(draft);
-  if (result.success) return null;
+  if (!Number.isInteger(draft.revision) || draft.revision < 0) {
+    return '报告数据无效，请检查后重试。';
+  }
+  if (!VALID_CABLE_TYPES.has(draft.cableType)) {
+    return '报告数据无效，请检查后重试。';
+  }
+  const siteError = siteValidationMessage(draft.site);
+  if (siteError !== null) return siteError;
+  if (draft.records.length > 10_000) return '报告记录不能超过 10000 条。';
 
-  const issue = result.error.issues[0];
-  const recordIndex = issue?.path[0] === 'records' && typeof issue.path[1] === 'number'
-    ? issue.path[1]
-    : null;
-  const message = issue?.message ?? '报告数据无效，请检查后重试。';
-  return recordIndex === null ? message : `第 ${recordIndex + 1} 条记录：${message}`;
+  for (let index = 0; index < draft.records.length; index++) {
+    const recordError = fastDraftRecordValidationMessage(
+      draft.records[index],
+      draft.cableType,
+    );
+    if (recordError !== null) {
+      return `第 ${index + 1} 条记录：${recordError}`;
+    }
+  }
+  return null;
 }
 
 export const ApiErrorSchema: z.ZodType<ApiError> = z.object({
