@@ -85,6 +85,7 @@ test('Electron Builder uses the exact minimal ASAR graph', () => {
       ],
     },
     { from: 'worker-bin', to: 'bin', filter: ['pdf_worker*'] },
+    { from: 'fonts', to: 'licenses', filter: ['Carlito-OFL.txt'] },
   ]);
   expect(packageJson.build).not.toHaveProperty('afterPack');
   expect(packageJson.build).not.toHaveProperty('asarUnpack');

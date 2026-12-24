@@ -201,6 +201,7 @@ function configureAboutPanel() {
     applicationName: app.getName(),
     applicationVersion: app.getVersion(),
     version: app.getVersion(),
+    copyright: 'Includes Carlito font family (SIL Open Font License 1.1; see resources/licenses/Carlito-OFL.txt).',
   });
 }
 

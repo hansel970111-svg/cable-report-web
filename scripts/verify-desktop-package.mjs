@@ -11,6 +11,7 @@ const templateNames = [
   'M138-DE46-OOB-Cat5e.pdf',
   'M138-DE46-P-A-MPO.pdf',
 ];
+const licenseNames = ['Carlito-OFL.txt'];
 let failed = false;
 
 function fail(message) {
@@ -255,9 +256,10 @@ for (const legacyPath of [
 const workerName = platform === 'win' ? 'pdf_worker.exe' : 'pdf_worker';
 requireExactDirectory(path.join(resourcesDir, 'bin'), [workerName], 'external worker directory');
 requireExactDirectory(path.join(resourcesDir, 'assets'), templateNames, 'external template directory');
+requireExactDirectory(path.join(resourcesDir, 'licenses'), licenseNames, 'external license directory');
 
 if (failed) process.exit(1);
 console.log(
   `[verify-desktop-package] ${platform} package structure looks good ` +
-  `(${entries.length} ASAR entries, one worker, three templates).`,
+  `(${entries.length} ASAR entries, one worker, three templates, Carlito OFL license).`,
 );
