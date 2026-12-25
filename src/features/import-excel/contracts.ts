@@ -8,8 +8,11 @@ export const IMPORT_LIMITS = {
   maxQtyPerRow: 5_000,
 } as const;
 
+export type SheetVisibility = 'visible' | 'hidden' | 'veryHidden';
+
 export type ExcelFileInput = {
   includeIntegrity?: boolean;
+  includeHiddenSheets?: boolean;
   fileName: string;
   mimeType: string;
   bytes: Uint8Array;
@@ -17,6 +20,7 @@ export type ExcelFileInput = {
 
 export type ImportSheetCheck = {
   sheetName: string;
+  visibility?: SheetVisibility;
   recognized: number;
   expanded: number;
   imported: number;
@@ -41,6 +45,7 @@ export type ImportExcelResult = {
     sheetNames: string[];
     lengthWarnings?: string[];
     repairableLengthCount?: number;
+    repairableTimeCount?: number;
     detectedColumns: Readonly<Record<string, string | null>>;
     rule: ImportRule;
   };
@@ -54,6 +59,8 @@ export type ImportLimits = {
 
 export type WorkbookContext = {
   integrity?: ImportIntegrity;
+  includeHiddenSheets?: boolean;
+  sheetVisibilities?: readonly SheetVisibility[];
   workbook: XLSX.WorkBook;
   fileName: string;
   sheetNames: readonly string[];

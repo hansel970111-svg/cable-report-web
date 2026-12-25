@@ -983,4 +983,170 @@ describe('Repairable drafts, bulk length editing, filtering, and anomaly navigat
     expect(screen.queryByRole('button', { name: '保存编辑' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toHaveTextContent('15.5 m');
   });
+
+  it('M3: blocks PDF export during active/invalid inline length edits and resets stale inline state on batch edit', async () => {
+    const user = userEvent.setup();
+    const generateReport = vi.fn();
+    const services = makeServices({
+      importExcel: vi.fn(async () => importResult(2)),
+      generateReport,
+    });
+    render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+
+    // Open inline length edit and type invalid text -> Generate button must disable immediately
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条长度' }));
+    const inlineInput = screen.getByLabelText('编辑第 1 条长度 (m)');
+    await user.clear(inlineInput);
+    await user.type(inlineInput, 'abc{Enter}');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+    expect(generateReport).not.toHaveBeenCalled();
+
+    // Switching to batch edit clears the stale inline edit state and does not snap back after saving
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    const batchLength = screen.getByLabelText('第 1 条长度 (m)');
+    await user.clear(batchLength);
+    await user.type(batchLength, '24.5');
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+
+    expect(screen.queryByLabelText('编辑第 1 条长度 (m)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑第 1 条长度' })).toHaveTextContent('24.5 m');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+  });
+
+  it('M6: allows locating and repairing invalid/ambiguous imported timestamps inline before generating', async () => {
+    const user = userEvent.setup();
+    const services = makeServices({
+      importExcel: vi.fn(async () => ({
+        rows: [
+          {
+            cableNumber: '1',
+            cableTypeText: '红网',
+            length: 12,
+            dateTime: '05/06/2026 09:00:00',
+            rawDateTime: '05/06/2026 09:00:00',
+            timeIssue: {
+              code: 'TIME_AMBIGUOUS' as const,
+              message: 'OOB!D2 日期月/日顺序存在歧义，请确认后修改为 DD-MM-YYYY HH:MM:SS AM/PM。',
+              location: 'OOB!D2',
+              rawValue: '05/06/2026 09:00:00',
+            },
+            sourceLabel: null,
+            bandwidth: null,
+            source: { sheetName: 'OOB', rowNumber: 2, expansionIndex: 0, rule: 'cat5e-oob' as const },
+          },
+        ],
+        metadata: {
+          sheetNames: ['OOB'],
+          detectedColumns: { cableType: '线缆类型', cableNo: '线号', length: '长度', dateTime: '测试时间' },
+          repairableTimeCount: 1,
+          rule: 'cat5e-oob' as const,
+        },
+      })),
+    });
+    render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+    expect(screen.getByRole('region', { name: '记录汇总' })).toHaveTextContent('异常条数 1');
+
+    // Fix timestamp inline with ISO unambiguous input -> normalizes to canonical format & enables export
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条测试时间' }));
+    const timeInput = screen.getByLabelText('编辑第 1 条测试时间');
+    await user.clear(timeInput);
+    await user.type(timeInput, '2026-06-05 09:15:30{Enter}');
+
+    expect(screen.getByText('05-06-2026 09:15:30 AM')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '记录汇总' })).toHaveTextContent('异常条数 0');
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+  });
+
+  it('D1: preserves exact 18:30 startingDateTime on first row and requires explicit confirmation for off-hours start', async () => {
+    const user = userEvent.setup();
+    const generateReport = vi.fn<ReportWorkflowServices['generateReport']>(async () => ({
+      bytes: new Uint8Array([37, 80, 68, 70]).buffer,
+      suggestedName: 'DE46.pdf',
+      jobId: 'job-d1',
+    }));
+    const services = makeServices({
+      importExcel: vi.fn(async () => ({
+        rows: [
+          {
+            cableNumber: '1',
+            cableTypeText: '红网',
+            length: 12,
+            dateTime: null,
+            sourceLabel: null,
+            bandwidth: null,
+            source: { sheetName: 'OOB', rowNumber: 2, expansionIndex: 0, rule: 'cat5e-oob' as const },
+          },
+          {
+            cableNumber: '2',
+            cableTypeText: '红网',
+            length: 14,
+            dateTime: null,
+            sourceLabel: null,
+            bandwidth: null,
+            source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' as const },
+          },
+        ],
+        metadata: {
+          sheetNames: ['OOB'],
+          detectedColumns: { cableType: '线缆类型', cableNo: '线号', length: '长度', dateTime: null },
+          rule: 'cat5e-oob' as const,
+        },
+      })),
+      generateReport,
+    });
+    render(<ReportEditor services={services} />);
+
+    // Paste exact 18:30:17 off-hours timestamp into DateTimePicker before import
+    const minuteInput = screen.getByLabelText('分钟');
+    await user.click(minuteInput);
+    await user.paste('10-07-2026 18:30:17');
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    // First row MUST keep exact 06:30:17 PM without silent shifting
+    expect(screen.getByText('10-07-2026 06:30:17 PM')).toBeInTheDocument();
+    // Off-hours boundary warning requires explicit operator confirmation before generating
+    expect(screen.getByRole('region', { name: '时间边界确认' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+
+    await user.click(screen.getByRole('checkbox', { name: /已核对以上时间设置/ }));
+    expect(screen.getByRole('button', { name: '生成测试报告' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: '生成测试报告' }));
+    expect(generateReport).toHaveBeenCalledTimes(1);
+    const sentDraft = generateReport.mock.calls[0][0];
+    expect(sentDraft.records[0].dateTime).toBe('10-07-2026 06:30:17 PM');
+  });
+
+  it('M5: passes includeHiddenSheets opt-in only when explicitly checked', async () => {
+    const user = userEvent.setup();
+    const importMock = vi.fn(async () => importResult(1));
+    const services = makeServices({ importExcel: importMock });
+    render(<ReportEditor services={services} />);
+
+    const checkbox = screen.getByRole('checkbox', { name: /包含隐藏\/深度隐藏工作表/ });
+    expect(checkbox).not.toBeChecked();
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+
+    expect(importMock).toHaveBeenCalledWith(
+      expect.any(File),
+      'Cat 5e',
+      expect.any(AbortSignal),
+      { includeHiddenSheets: true },
+    );
+  });
 });

@@ -54,11 +54,20 @@ describe('workbook identity and scope', () => {
     expect(importExcel(input, 'Cat 5e').rows.map(r => r.cableNumber)).toEqual(['1', '2']);
   });
 
-  it('retains the valid ODF sibling and reports the skipped physical cell', () => {
+  it('retains both the valid ODF sibling and the repairable missing-length sibling with exact cell address', () => {
     const input = book([['Cross', [[...header, '线号', '线长'],
       ['LC', 'A', '', { t: 'n', v: 4, z: '000' }, '25 cm']]]], 'xlsx', 'C5');
     const result = importExcel(input, 'LC');
-    expect(result.rows).toMatchObject([{ cableNumber: '004', length: 0.25, source: { expansionIndex: 1 } }]);
+    expect(result.rows).toMatchObject([
+      { cableNumber: '004', length: 0.25, source: { expansionIndex: 1 } },
+      {
+        cableNumber: 'A',
+        length: null,
+        lengthIssue: { code: 'LENGTH_MISSING', location: 'Cross!E6' },
+        source: { expansionIndex: 0 },
+      },
+    ]);
+    expect(result.metadata.repairableLengthCount).toBe(1);
     expect(result.metadata.lengthWarnings?.[0]).toContain('Cross!E6');
   });
 

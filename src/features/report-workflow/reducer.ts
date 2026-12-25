@@ -163,14 +163,22 @@ function applyStartingDateTimeChange(
   const records = source.records.map((record, index) => {
     const dateTime = change.dateTimes[index];
     const nextTimeSource = change.markAllGenerated ? 'generated' as const : record.timeSource;
+    const nextTimeAnchor = change.timeAnchors ? change.timeAnchors[index] : record.timeAnchor;
+    const clearingTimeIssue = Boolean(change.markAllGenerated && record.timeIssue !== undefined);
     const dateChanged = dateTime !== undefined && dateTime !== record.dateTime;
     const sourceChanged = change.markAllGenerated && record.timeSource !== 'generated';
-    if (!dateChanged && !sourceChanged) return record;
+    const anchorChanged = change.timeAnchors !== undefined && nextTimeAnchor !== record.timeAnchor;
+    if (!dateChanged && !sourceChanged && !anchorChanged && !clearingTimeIssue) return record;
     recordsChanged = true;
+    const { timeIssue: _clearedIssue, timeAnchor: _prevAnchor, ...rest } = record;
+    void _clearedIssue;
+    void _prevAnchor;
     return {
-      ...record,
+      ...rest,
+      ...(!change.markAllGenerated && record.timeIssue ? { timeIssue: record.timeIssue } : {}),
       dateTime: dateTime ?? record.dateTime,
       ...(nextTimeSource !== undefined ? { timeSource: nextTimeSource } : {}),
+      ...(nextTimeAnchor !== undefined ? { timeAnchor: nextTimeAnchor } : {}),
     };
   });
   const selectionChanged = model.selection.startingDateTime !== change.value;
@@ -182,6 +190,43 @@ function applyStartingDateTimeChange(
     ...toReadyModel(model, draft, null),
     revision,
     selection: { ...model.selection, startingDateTime: change.value },
+  };
+}
+
+function applyDateTimeChange(
+  model: WorkflowModel,
+  source: ReportDraft | null,
+  id: string,
+  value: string,
+): WorkflowModel {
+  if (source === null) return model;
+
+  let changed = false;
+  const records = source.records.map(record => {
+    if (record.id !== id) return record;
+    if (record.dateTime === value
+        && record.timeIssue === undefined
+        && record.timeSource === 'imported'
+        && record.timeAnchor === undefined) {
+      return record;
+    }
+    changed = true;
+    const { timeIssue: _clearedIssue, timeAnchor: _clearedAnchor, ...rest } = record;
+    void _clearedIssue;
+    void _clearedAnchor;
+    return {
+      ...rest,
+      dateTime: value,
+      timeSource: 'imported' as const,
+    };
+  });
+  if (!changed) return model;
+
+  const revision = model.revision + 1;
+  const draft = withDraftChanges(source, { revision, records });
+  return {
+    ...toReadyModel(model, draft, null),
+    revision,
   };
 }
 
@@ -331,6 +376,8 @@ function applyDraftChange(
       return applySiteChange(model, source, change.value);
     case 'starting-date-time':
       return applyStartingDateTimeChange(model, source, change);
+    case 'date-time':
+      return applyDateTimeChange(model, source, change.id, change.value);
     case 'cable-labels':
       return applyCableLabelChanges(
         model,
@@ -390,13 +437,23 @@ function handleSelectionChange(
   const cableType = hasOwn(patch, 'cableType') && patch.cableType !== undefined
     ? patch.cableType
     : model.selection.cableType;
-  if (Object.is(file, model.selection.file) && cableType === model.selection.cableType) {
+  const includeHiddenSheets = hasOwn(patch, 'includeHiddenSheets') && patch.includeHiddenSheets !== undefined
+    ? patch.includeHiddenSheets
+    : model.selection.includeHiddenSheets;
+  if (Object.is(file, model.selection.file)
+      && cableType === model.selection.cableType
+      && Boolean(includeHiddenSheets) === Boolean(model.selection.includeHiddenSheets)) {
     return model;
   }
 
   return {
     revision: model.revision + 1,
-    selection: { ...model.selection, file, cableType },
+    selection: {
+      ...model.selection,
+      file,
+      cableType,
+      ...(includeHiddenSheets ? { includeHiddenSheets: true } : { includeHiddenSheets: false }),
+    },
     state: { status: 'idle' },
     recoverableDraft: null,
     announcement: null,
@@ -442,12 +499,20 @@ function handleImportSucceeded(
   draft.cableType = model.selection.cableType;
   // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
   const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
-  let repairableCount = 0;
+  let repairableLengthCount = 0;
+  let repairableTimeCount = 0;
   for (let index = 0; index < draft.records.length; index++) {
-    if (draft.records[index].lengthIssue !== undefined) repairableCount++;
+    const record = draft.records[index];
+    if (record.lengthIssue !== undefined) repairableLengthCount++;
+    if (record.timeIssue !== undefined || record.timeSource === 'imported-invalid') {
+      repairableTimeCount++;
+    }
   }
-  const baseMessage = repairableCount > 0
-    ? `已导入 ${draft.records.length} 条记录，其中 ${repairableCount} 条存在长度异常，修复或删除后方可生成报告。`
+  const issueParts: string[] = [];
+  if (repairableLengthCount > 0) issueParts.push(`${repairableLengthCount} 条存在长度异常`);
+  if (repairableTimeCount > 0) issueParts.push(`${repairableTimeCount} 条存在时间异常`);
+  const baseMessage = issueParts.length > 0
+    ? `已导入 ${draft.records.length} 条记录，其中 ${issueParts.join('、')}，修复或删除后方可生成报告。`
     : `已导入 ${draft.records.length} 条记录。`;
   return toReadyModel(
     { ...model, draftIntegrity: action.integrity },

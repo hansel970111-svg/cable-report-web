@@ -6,11 +6,16 @@ import type {
   SavePdfResult,
 } from './save-contract';
 
+export type ImportExcelServiceOptions = {
+  includeHiddenSheets?: boolean;
+};
+
 export interface ReportWorkflowServices {
   importExcel(
     file: File,
     cableType: CableType,
     signal: AbortSignal,
+    options?: ImportExcelServiceOptions,
   ): Promise<ImportExcelResult>;
   generateReport(
     draft: ReportDraft,

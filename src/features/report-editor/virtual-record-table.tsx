@@ -12,16 +12,27 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, Trash2, Undo2 } from 'lucide-react';
 
+import { classifyImportedDateTime } from '@/domain/report/date-time';
 import type { CableRecord, CableType } from '@/domain/report/model';
 import {
   cableLabelValidationMessage,
   REPORT_FIELD_LIMITS,
+  recordTimeValidationMessage,
   recordValidationMessage,
 } from '@/domain/report/schema';
 import type { RecordDraftStore } from './record-draft-store';
 
 export type VirtualRecordTableHandle = {
   scrollToIndex(index: number): void;
+  clearInlineEdit(): void;
+};
+
+export type InlineEditState = {
+  recordId: string;
+  field: 'length' | 'dateTime';
+  text: string;
+  initial: string;
+  error: string | null;
 };
 
 export type VirtualRecordTableProps = {
@@ -42,6 +53,8 @@ export type VirtualRecordTableProps = {
   onToggleSelectAllVisible?(): void;
   onDraftLengthChange?(): void;
   onUpdateRecordLength?(id: string, metres: number): void;
+  onUpdateRecordDateTime?(id: string, value: string): void;
+  onInlineEditStateChange?(active: boolean, error: string | null): void;
   onDelete(id: string): void;
 };
 
@@ -64,6 +77,20 @@ export function parseEditableLength(
   return { metres: Math.max(0.1, Number(metres.toFixed(1))) };
 }
 
+export function parseEditableDateTime(
+  raw: string,
+): { dateTime: string } | { error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { error: '请输入测试时间（格式：DD-MM-YYYY HH:MM:SS AM/PM）。' };
+  }
+  const classified = classifyImportedDateTime(trimmed);
+  if (classified.status === 'valid') {
+    return { dateTime: classified.normalized };
+  }
+  return { error: classified.message };
+}
+
 function lengthIssueBadgeText(record: CableRecord): string {
   switch (record.lengthIssue?.code) {
     case 'LENGTH_MISSING':
@@ -75,6 +102,14 @@ function lengthIssueBadgeText(record: CableRecord): string {
     default:
       return `${record.length.toFixed(1)} m`;
   }
+}
+
+function timeSourceTagText(record: CableRecord): string | null {
+  if (record.timeSource === 'imported-invalid' || record.timeIssue) return '时间待修';
+  if (record.timeSource === 'imported') return '源表导入';
+  if (record.timeAnchor === 'specified-start') return '指定首条';
+  if (record.timeSource === 'generated') return '排程';
+  return null;
 }
 
 const NOOP_UNSUBSCRIBE = () => undefined;
@@ -93,9 +128,15 @@ type VirtualRecordRowProps = {
   selected: boolean;
   selectable: boolean;
   highlighted: boolean;
+  activeInlineEdit: InlineEditState | null;
+  onBeginInlineEdit?(recordId: string, field: 'length' | 'dateTime', initial: string): void;
+  onChangeInlineEdit?(text: string): void;
+  onCommitInlineEdit?(trigger: 'enter' | 'blur'): void;
+  onCancelInlineEdit?(): void;
   onToggleSelect?(id: string): void;
   onDraftLengthChange?(): void;
-  onUpdateRecordLength?(id: string, metres: number): void;
+  canInlineEditLength: boolean;
+  canInlineEditDateTime: boolean;
   onDelete(id: string): void;
 };
 
@@ -113,9 +154,15 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
   selected,
   selectable,
   highlighted,
+  activeInlineEdit,
+  onBeginInlineEdit,
+  onChangeInlineEdit,
+  onCommitInlineEdit,
+  onCancelInlineEdit,
   onToggleSelect,
   onDraftLengthChange,
-  onUpdateRecordLength,
+  canInlineEditLength,
+  canInlineEditDateTime,
   onDelete,
 }: VirtualRecordRowProps) {
   const subscribe = useCallback(
@@ -145,16 +192,19 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
     getLengthSnapshot,
   );
 
-  const [inlineLengthEditing, setInlineLengthEditing] = useState(false);
-  const [inlineLengthText, setInlineLengthText] = useState('');
-  const [inlineLengthError, setInlineLengthError] = useState<string | null>(null);
-  const inlineInitialLengthRef = useRef('');
-  const inlineCancellingRef = useRef(false);
+  const inlineLengthEditing = !editing && !pendingDelete
+    && activeInlineEdit?.recordId === record.id
+    && activeInlineEdit.field === 'length';
+  const inlineDateTimeEditing = !editing && !pendingDelete
+    && activeInlineEdit?.recordId === record.id
+    && activeInlineEdit.field === 'dateTime';
 
   const inputId = `cable-label-${record.id}`;
   const errorId = `${inputId}-error`;
   const lengthInputId = `cable-length-${record.id}`;
   const inlineLengthErrorId = `${lengthInputId}-error`;
+  const dateTimeInputId = `cable-datetime-${record.id}`;
+  const inlineDateTimeErrorId = `${dateTimeInputId}-error`;
 
   const labelValidationMessage = !editing || pendingDelete
     ? null
@@ -180,48 +230,8 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
     : readValidationMessage;
   const hasError = !pendingDelete && rowErrorMessage !== null;
   const isMpo = cableType === 'MPO';
-
-  const beginInlineLengthEdit = () => {
-    if (!onUpdateRecordLength || editing || pendingDelete) return;
-    const initial = record.lengthIssue ? '' : record.length.toFixed(1);
-    inlineInitialLengthRef.current = initial;
-    inlineCancellingRef.current = false;
-    setInlineLengthText(initial);
-    setInlineLengthError(null);
-    setInlineLengthEditing(true);
-  };
-
-  const commitInlineLengthEdit = (trigger: 'enter' | 'blur') => {
-    if (inlineCancellingRef.current) {
-      inlineCancellingRef.current = false;
-      return;
-    }
-    if (!onUpdateRecordLength) {
-      setInlineLengthEditing(false);
-      return;
-    }
-    const unmodified = inlineLengthText.trim() === inlineInitialLengthRef.current.trim();
-    if (unmodified && (trigger === 'blur' || !record.lengthIssue)) {
-      setInlineLengthError(null);
-      setInlineLengthEditing(false);
-      return;
-    }
-    const parsed = parseEditableLength(inlineLengthText);
-    if ('error' in parsed) {
-      setInlineLengthError(parsed.error);
-      return;
-    }
-    onUpdateRecordLength(record.id, parsed.metres);
-    setInlineLengthError(null);
-    setInlineLengthEditing(false);
-  };
-
-  const cancelInlineLengthEdit = () => {
-    inlineCancellingRef.current = true;
-    setInlineLengthText(inlineInitialLengthRef.current);
-    setInlineLengthError(null);
-    setInlineLengthEditing(false);
-  };
+  const timeValidationError = recordTimeValidationMessage(record);
+  const timeTag = timeSourceTagText(record);
 
   const rowClasses = [
     'virtual-record-grid',
@@ -319,7 +329,11 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
       <div role="cell" className="record-secondary record-limit">
         {record.limit}
       </div>
-      <div role="cell" className="record-secondary">
+      <div
+        role="cell"
+        className="record-secondary"
+        title={record.resultSource === 'imported' ? '源表实测结果' : '软件模拟结果（非仪器实测）'}
+      >
         {record.result}
       </div>
       <div
@@ -358,7 +372,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               }}
             />
           </>
-        ) : inlineLengthEditing ? (
+        ) : inlineLengthEditing && activeInlineEdit ? (
           <div className="record-inline-length-editor">
             <label htmlFor={lengthInputId} className="sr-only">
               {`编辑第 ${displayNumber} 条长度 (m)`}
@@ -369,39 +383,36 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
               type="text"
               inputMode="decimal"
               autoFocus
-              value={inlineLengthText}
+              value={activeInlineEdit.text}
               placeholder="m"
-              aria-invalid={inlineLengthError !== null}
-              aria-describedby={inlineLengthError === null ? undefined : inlineLengthErrorId}
-              title={inlineLengthError ?? '按 Enter 确认，按 Esc 取消'}
-              onChange={event => {
-                setInlineLengthText(event.target.value);
-                if (inlineLengthError) setInlineLengthError(null);
-              }}
+              aria-invalid={activeInlineEdit.error !== null}
+              aria-describedby={activeInlineEdit.error === null ? undefined : inlineLengthErrorId}
+              title={activeInlineEdit.error ?? '按 Enter 确认，按 Esc 取消'}
+              onChange={event => onChangeInlineEdit?.(event.target.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter') {
                   event.preventDefault();
-                  commitInlineLengthEdit('enter');
+                  onCommitInlineEdit?.('enter');
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
                   event.stopPropagation();
-                  cancelInlineLengthEdit();
+                  onCancelInlineEdit?.();
                 }
               }}
-              onBlur={() => commitInlineLengthEdit('blur')}
+              onBlur={() => onCommitInlineEdit?.('blur')}
             />
-            {inlineLengthError !== null && (
+            {activeInlineEdit.error !== null && (
               <span
                 id={inlineLengthErrorId}
                 role="alert"
                 className="record-inline-length-error"
-                title={inlineLengthError}
+                title={activeInlineEdit.error}
               >
-                {inlineLengthError}
+                {activeInlineEdit.error}
               </span>
             )}
           </div>
-        ) : onUpdateRecordLength && !pendingDelete ? (
+        ) : canInlineEditLength && !pendingDelete ? (
           <button
             type="button"
             className={
@@ -410,7 +421,11 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
                 : 'record-length-button'
             }
             aria-label={`编辑第 ${displayNumber} 条长度`}
-            onClick={beginInlineLengthEdit}
+            onClick={() => onBeginInlineEdit?.(
+              record.id,
+              'length',
+              record.lengthIssue ? '' : record.length.toFixed(1),
+            )}
           >
             <span>{lengthIssueBadgeText(record)}</span>
             {isMpo && !record.lengthIssue && (
@@ -438,8 +453,82 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
         <span>{record.nextMargin.toFixed(1)} dB</span>
         {isMpo && <span className="record-pdf-output-hint">PDF: -</span>}
       </div>
-      <div role="cell" className="record-time">
-        {record.dateTime}
+      <div
+        role="cell"
+        className="record-time"
+        title={
+          record.timeIssue
+            ? `${record.timeIssue.message}${record.rawDateTime ? `（原始值：${record.rawDateTime}）` : ''}`
+            : record.rawDateTime
+              ? `原始导入值：${record.rawDateTime}`
+              : canInlineEditDateTime
+                ? '点击编辑该行测试时间'
+                : undefined
+        }
+      >
+        {inlineDateTimeEditing && activeInlineEdit ? (
+          <div className="record-inline-time-editor">
+            <label htmlFor={dateTimeInputId} className="sr-only">
+              {`编辑第 ${displayNumber} 条测试时间`}
+            </label>
+            <input
+              id={dateTimeInputId}
+              className="record-time-input"
+              type="text"
+              autoFocus
+              value={activeInlineEdit.text}
+              placeholder="DD-MM-YYYY HH:MM:SS AM"
+              aria-invalid={activeInlineEdit.error !== null}
+              aria-describedby={activeInlineEdit.error === null ? undefined : inlineDateTimeErrorId}
+              title={activeInlineEdit.error ?? '按 Enter 确认，按 Esc 取消'}
+              onChange={event => onChangeInlineEdit?.(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  onCommitInlineEdit?.('enter');
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onCancelInlineEdit?.();
+                }
+              }}
+              onBlur={() => onCommitInlineEdit?.('blur')}
+            />
+            {activeInlineEdit.error !== null && (
+              <span
+                id={inlineDateTimeErrorId}
+                role="alert"
+                className="record-inline-length-error"
+                title={activeInlineEdit.error}
+              >
+                {activeInlineEdit.error}
+              </span>
+            )}
+          </div>
+        ) : canInlineEditDateTime && !editing && !pendingDelete ? (
+          <button
+            type="button"
+            className={
+              timeValidationError !== null
+                ? 'record-time-button record-time-button-error'
+                : 'record-time-button'
+            }
+            aria-label={`编辑第 ${displayNumber} 条测试时间`}
+            onClick={() => onBeginInlineEdit?.(record.id, 'dateTime', record.dateTime)}
+          >
+            <span className="record-time-value">{record.dateTime}</span>
+            {timeTag && (
+              <span className="record-time-source-tag">{timeTag}</span>
+            )}
+          </button>
+        ) : (
+          <div className="record-time-static">
+            <span className="record-time-value">{record.dateTime}</span>
+            {timeTag && (
+              <span className="record-time-source-tag">{timeTag}</span>
+            )}
+          </div>
+        )}
       </div>
       <div role="cell" className="record-action">
         <button
@@ -486,9 +575,102 @@ export function VirtualRecordTable({
   onToggleSelectAllVisible,
   onDraftLengthChange,
   onUpdateRecordLength,
+  onUpdateRecordDateTime,
+  onInlineEditStateChange,
   onDelete,
 }: VirtualRecordTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
+  const inlineEditRef = useRef<InlineEditState | null>(null);
+  inlineEditRef.current = inlineEdit;
+  const inlineCancellingRef = useRef(false);
+
+  const updateInlineEdit = useCallback((next: InlineEditState | null) => {
+    inlineEditRef.current = next;
+    setInlineEdit(next);
+    onInlineEditStateChange?.(next !== null, next?.error ?? null);
+  }, [onInlineEditStateChange]);
+
+  const handleBeginInlineEdit = useCallback((
+    recordId: string,
+    field: 'length' | 'dateTime',
+    initial: string,
+  ) => {
+    if (editing) return;
+    inlineCancellingRef.current = false;
+    updateInlineEdit({
+      recordId,
+      field,
+      text: initial,
+      initial,
+      error: null,
+    });
+  }, [editing, updateInlineEdit]);
+
+  const handleChangeInlineEdit = useCallback((text: string) => {
+    const current = inlineEditRef.current;
+    if (!current) return;
+    updateInlineEdit({ ...current, text, error: null });
+  }, [updateInlineEdit]);
+
+  const handleCommitInlineEdit = useCallback((trigger: 'enter' | 'blur') => {
+    if (inlineCancellingRef.current) {
+      inlineCancellingRef.current = false;
+      return;
+    }
+    const current = inlineEditRef.current;
+    if (!current) return;
+
+    const targetRecord = records.find(item => item.id === current.recordId);
+    if (!targetRecord) {
+      updateInlineEdit(null);
+      return;
+    }
+
+    if (current.field === 'length') {
+      if (!onUpdateRecordLength) {
+        updateInlineEdit(null);
+        return;
+      }
+      const unmodified = current.text.trim() === current.initial.trim();
+      if (unmodified && (trigger === 'blur' || !targetRecord.lengthIssue)) {
+        updateInlineEdit(null);
+        return;
+      }
+      const parsed = parseEditableLength(current.text);
+      if ('error' in parsed) {
+        updateInlineEdit({ ...current, error: parsed.error });
+        return;
+      }
+      onUpdateRecordLength(current.recordId, parsed.metres);
+      updateInlineEdit(null);
+      return;
+    }
+
+    if (!onUpdateRecordDateTime) {
+      updateInlineEdit(null);
+      return;
+    }
+    const unmodified = current.text.trim() === current.initial.trim();
+    const hasTimeError = recordTimeValidationMessage(targetRecord) !== null;
+    if (unmodified && (trigger === 'blur' || !hasTimeError)) {
+      updateInlineEdit(null);
+      return;
+    }
+    const parsedTime = parseEditableDateTime(current.text);
+    if ('error' in parsedTime) {
+      updateInlineEdit({ ...current, error: parsedTime.error });
+      return;
+    }
+    onUpdateRecordDateTime(current.recordId, parsedTime.dateTime);
+    updateInlineEdit(null);
+  }, [onUpdateRecordDateTime, onUpdateRecordLength, records, updateInlineEdit]);
+
+  const handleCancelInlineEdit = useCallback(() => {
+    inlineCancellingRef.current = true;
+    updateInlineEdit(null);
+  }, [updateInlineEdit]);
+
   // TanStack Virtual intentionally exposes a mutable virtualizer instance.
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
@@ -518,11 +700,16 @@ export function VirtualRecordTable({
       if (index < 0 || index >= records.length) return;
       rowVirtualizer.scrollToIndex(index, { align: 'center' });
     },
-  }), [records.length, rowVirtualizer]);
+    clearInlineEdit() {
+      inlineCancellingRef.current = true;
+      updateInlineEdit(null);
+    },
+  }), [records.length, rowVirtualizer, updateInlineEdit]);
 
   const selectable = Boolean(onToggleSelect);
   const allVisibleSelected = selectable && records.length > 0
     && records.every(record => selectedIds?.has(record.id));
+  const effectiveInlineEdit = editing ? null : inlineEdit;
 
   return (
     <div
@@ -590,9 +777,17 @@ export function VirtualRecordTable({
                 selected={Boolean(selectedIds?.has(record.id))}
                 selectable={selectable}
                 highlighted={highlightedRecordId === record.id}
+                activeInlineEdit={
+                  effectiveInlineEdit?.recordId === record.id ? effectiveInlineEdit : null
+                }
+                onBeginInlineEdit={handleBeginInlineEdit}
+                onChangeInlineEdit={handleChangeInlineEdit}
+                onCommitInlineEdit={handleCommitInlineEdit}
+                onCancelInlineEdit={handleCancelInlineEdit}
                 onToggleSelect={onToggleSelect}
                 onDraftLengthChange={onDraftLengthChange}
-                onUpdateRecordLength={onUpdateRecordLength}
+                canInlineEditLength={Boolean(onUpdateRecordLength)}
+                canInlineEditDateTime={Boolean(onUpdateRecordDateTime)}
                 onDelete={onDelete}
               />
             );

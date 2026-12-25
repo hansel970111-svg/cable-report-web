@@ -272,13 +272,6 @@ export function DateTimePicker({ value, onChange, className, disabled }: DateTim
             mode="single"
             selected={selectedDate}
             onSelect={handleDateChange}
-            disabled={(date) => {
-              // 禁用周末（周六=6, 周日=0）和未来日期
-              const day = date.getDay();
-              const today = new Date();
-              today.setHours(23, 59, 59, 999);
-              return day === 0 || day === 6 || date > today;
-            }}
             initialFocus
           />
         </PopoverContent>

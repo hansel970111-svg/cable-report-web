@@ -57,10 +57,13 @@ function safeFileName(value: string): string {
 }
 
 export const browserReportServices: ReportWorkflowServices = {
-  async importExcel(file, cableType, signal) {
+  async importExcel(file, cableType, signal, options) {
     const formData = new FormData();
     formData.set('file', file);
     formData.set('cableType', cableType);
+    if (options?.includeHiddenSheets) {
+      formData.set('includeHiddenSheets', 'true');
+    }
     const response = await desktopFetch('/api/import-excel', {
       method: 'POST',
       headers: { 'x-carege-integrity': '1' },

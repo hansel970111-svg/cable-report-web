@@ -33,12 +33,14 @@ export type ImportPanelProps = {
   cableType: CableType;
   site: string;
   startingDateTime: string;
+  includeHiddenSheets?: boolean;
   importing: boolean;
   operationInProgress: boolean;
   hasDraftRecords?: boolean;
   importedTimeCount?: number;
   onFileChange(file: File | null): void;
   onCableTypeChange(cableType: CableType): void;
+  onIncludeHiddenSheetsChange?(include: boolean): void;
   onSiteChange(site: string): void;
   onStartingDateTimeChange(value: string): void;
   onResequenceAllDateTimes?: () => void;
@@ -51,12 +53,14 @@ export function ImportPanel({
   cableType,
   site,
   startingDateTime,
+  includeHiddenSheets = false,
   importing,
   operationInProgress,
   hasDraftRecords = false,
   importedTimeCount = 0,
   onFileChange,
   onCableTypeChange,
+  onIncludeHiddenSheetsChange,
   onSiteChange,
   onStartingDateTimeChange,
   onResequenceAllDateTimes,
@@ -181,6 +185,17 @@ export function ImportPanel({
               <p className="report-file-meta" data-selected-file={file.name}>
                 已选择：{file.name}（{formatFileSize(file.size)}）
               </p>
+            )}
+            {onIncludeHiddenSheetsChange && (
+              <label className="report-hidden-sheets-option">
+                <input
+                  type="checkbox"
+                  checked={includeHiddenSheets}
+                  disabled={operationInProgress}
+                  onChange={event => onIncludeHiddenSheetsChange(event.target.checked)}
+                />
+                <span>包含隐藏/深度隐藏工作表（默认跳过，勾选后纳入导入）</span>
+              </label>
             )}
           </div>
 

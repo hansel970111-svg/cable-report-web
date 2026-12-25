@@ -55,10 +55,14 @@ describe('local templates and duplicate print ranges', () => {
   it('keeps identical records on independent working sheets', () => {
     expect(importExcel(workbook(['Line A',print[1]],['Line B',print[1]]),'MPO').rows).toHaveLength(2);
   });
-  it('never pairs a blank numbered segment to a total', () => {
+  it('never pairs a blank numbered segment to a total and keeps it as a repairable draft', () => {
     const w=workbook(['Cross', [['线号','长度','线号','长度','总长度','线缆类型'],['001',5,'002','',90,'LC']]]);
     const x=importExcel(w,'LC');
-    expect(x.rows.map(r=>r.length)).toEqual([5]);
+    expect(x.rows.map(r=>[r.cableNumber, r.length, r.lengthIssue?.code])).toEqual([
+      ['001', 5, undefined],
+      ['002', null, 'LENGTH_MISSING'],
+    ]);
+    expect(x.metadata.repairableLengthCount).toBe(1);
     expect(x.metadata.lengthWarnings?.[0]).toContain('D2');
   });
   it('preserves automatic numbering for fully specified interfaces with no wire ID column', () => {
@@ -249,10 +253,13 @@ describe('optional same-segment revisions', () => {
     expect(x.rows.map(r => r.length)).toEqual([10,20]);
     expect(x.metadata.integrity?.sheets[0].issues[0]).toMatchObject({row:2,column:'G',segment:2});
   });
-  it('keeps a visible issue at an invalid revision and never falls back to the old value', () => {
+  it('keeps a visible repairable issue at an invalid revision and never falls back to the old value', () => {
     const x=importExcel(links('10/20m'),'MPO');
-    expect(x.rows.map(r => r.length)).toEqual([10]);
-    expect(x.metadata.integrity?.sheets[0]).toMatchObject({skipped:1});
+    expect(x.rows.map(r => [r.cableNumber, r.length, r.lengthIssue?.code])).toEqual([
+      ['#01', 10, undefined],
+      ['#02', null, 'LENGTH_AMBIGUOUS'],
+    ]);
+    expect(x.metadata.integrity?.sheets[0]).toMatchObject({skipped:0, needsRepair:1, imported:2});
     expect(x.metadata.lengthWarnings?.[0]).toContain('G2');
   });
 });

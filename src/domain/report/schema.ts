@@ -130,12 +130,20 @@ const CableLengthIssueSchema = z.object({
   rawValue: z.string().optional(),
 });
 
+const CableTimeIssueSchema = z.object({
+  code: z.enum(['TIME_INVALID', 'TIME_AMBIGUOUS']),
+  message: z.string().min(1),
+  location: z.string().optional(),
+  rawValue: z.string().optional(),
+});
+
 export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
   id: z.string().min(1).max(200),
   cableLabel: CableLabelSchema,
   cableNumber: CableNumberSchema,
   limit: ReportLimitSchema,
   result: z.enum(['PASS', 'FAIL']),
+  resultSource: z.enum(['simulated', 'imported']).optional(),
   length: z.number().finite()
     .min(0, '线缆长度不能小于 0 m。')
     .max(REPORT_FIELD_LIMITS.length, `线缆长度不能超过 ${REPORT_FIELD_LIMITS.length} m。`),
@@ -144,7 +152,10 @@ export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
     .min(-REPORT_FIELD_LIMITS.nextMargin, `测试余量不能小于 -${REPORT_FIELD_LIMITS.nextMargin} dB。`)
     .max(REPORT_FIELD_LIMITS.nextMargin, `测试余量不能超过 ${REPORT_FIELD_LIMITS.nextMargin} dB。`),
   dateTime: z.string().refine(isValidReportDateTime, '测试时间格式无效。'),
-  timeSource: z.enum(['imported', 'generated']).optional(),
+  rawDateTime: z.string().optional(),
+  timeIssue: CableTimeIssueSchema.optional(),
+  timeSource: z.enum(['imported', 'imported-invalid', 'generated']).optional(),
+  timeAnchor: z.enum(['specified-start', 'scheduled']).optional(),
 });
 
 export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
@@ -164,6 +175,13 @@ export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
         code: 'custom',
         path: ['records', index, 'length'],
         message: '合格记录的线缆长度不能显示为 0 m。',
+      });
+    }
+    if (record.timeIssue || record.timeSource === 'imported-invalid') {
+      context.addIssue({
+        code: 'custom',
+        path: ['records', index, 'dateTime'],
+        message: record.timeIssue?.message ?? '测试时间格式无效或存在歧义，请修正。',
       });
     }
     let message: string | null = null;
@@ -201,6 +219,27 @@ const VALID_LENGTH_ISSUE_CODES = new Set<string>([
   'LENGTH_MISSING',
   'LENGTH_INVALID',
   'LENGTH_AMBIGUOUS',
+]);
+
+const VALID_TIME_ISSUE_CODES = new Set<string>([
+  'TIME_INVALID',
+  'TIME_AMBIGUOUS',
+]);
+
+const VALID_TIME_SOURCES = new Set<string>([
+  'imported',
+  'imported-invalid',
+  'generated',
+]);
+
+const VALID_TIME_ANCHORS = new Set<string>([
+  'specified-start',
+  'scheduled',
+]);
+
+const VALID_RESULT_SOURCES = new Set<string>([
+  'simulated',
+  'imported',
 ]);
 
 export function fastCableLabelValidationMessage(value: string): string | null {
@@ -313,13 +352,25 @@ export function recordLengthValidationMessage(
   return null;
 }
 
+export function recordTimeValidationMessage(
+  record: Pick<CableRecord, 'dateTime' | 'timeIssue' | 'timeSource'>,
+): string | null {
+  if (record.timeIssue) return record.timeIssue.message;
+  if (record.timeSource === 'imported-invalid') {
+    return '测试时间格式无效或存在歧义，请修正。';
+  }
+  if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
+  return null;
+}
+
 export function recordNonLengthValidationMessage(
   record: CableRecord,
   cableType?: CableType,
 ): string | null {
   const labelError = fastCableLabelValidationMessage(record.cableLabel);
   if (labelError !== null) return labelError;
-  if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
+  const timeError = recordTimeValidationMessage(record);
+  if (timeError !== null) return timeError;
   return fastLimitValidationMessage(record.limit, cableType);
 }
 
@@ -348,6 +399,9 @@ function fastDraftRecordValidationMessage(
   if (record.result !== 'PASS' && record.result !== 'FAIL') {
     return '报告数据无效，请检查后重试。';
   }
+  if (record.resultSource !== undefined && !VALID_RESULT_SOURCES.has(record.resultSource)) {
+    return '报告数据无效，请检查后重试。';
+  }
   const lengthError = recordLengthValidationMessage(record);
   if (lengthError !== null) return lengthError;
   if (record.lengthIssue !== undefined) {
@@ -364,12 +418,21 @@ function fastDraftRecordValidationMessage(
   if (record.nextMargin > REPORT_FIELD_LIMITS.nextMargin) {
     return `测试余量不能超过 ${REPORT_FIELD_LIMITS.nextMargin} dB。`;
   }
-  if (!isValidReportDateTime(record.dateTime)) return '测试时间格式无效。';
-  if (record.timeSource !== undefined
-      && record.timeSource !== 'imported'
-      && record.timeSource !== 'generated') {
+  if (record.timeIssue !== undefined) {
+    if (!VALID_TIME_ISSUE_CODES.has(record.timeIssue.code)
+        || typeof record.timeIssue.message !== 'string'
+        || record.timeIssue.message.length === 0) {
+      return '报告数据无效，请检查后重试。';
+    }
+  }
+  if (record.timeSource !== undefined && !VALID_TIME_SOURCES.has(record.timeSource)) {
     return '报告数据无效，请检查后重试。';
   }
+  if (record.timeAnchor !== undefined && !VALID_TIME_ANCHORS.has(record.timeAnchor)) {
+    return '报告数据无效，请检查后重试。';
+  }
+  const timeError = recordTimeValidationMessage(record);
+  if (timeError !== null) return timeError;
   return null;
 }
 

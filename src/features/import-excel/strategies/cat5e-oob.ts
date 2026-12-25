@@ -7,6 +7,7 @@ import {
   isYYBXWorkbook,
   matchesRedCableType,
   normalizeCell,
+  sheetVisibilityAt,
 } from '../column-detection';
 import { createCheck, isReferenceSheet, recordIssue } from '../integrity';
 import { collectMatchingRows, defineStrategy } from './strategy';
@@ -15,8 +16,6 @@ const FIBER_OR_NON_COPPER_PATTERN =
   /\b(?:lc|mpo|sm|mm|om[1-5]|os[12]|fiber|fibre|dac|aoc)\b|光纤|光缆|单模|多模/i;
 const EXPLICIT_RED_CAT5E_FALLBACK_PATTERN =
   /红网|cat\s*5e.*(?:\(\s*red\s*\)|\bred\b|红)|(?:\bred\b|红).*cat\s*5e|rj45.*(?:\(\s*red\s*\)|\bred\b|红)|^(?:红|red|红线)$/i;
-const EXPLICIT_YELLOW_CAT5E_FALLBACK_PATTERN =
-  /黄网|cat\s*5e.*(?:\(\s*yellow\s*\)|\byellow\b|黄)|(?:\byellow\b|黄).*cat\s*5e|rj45.*(?:\(\s*yellow\s*\)|\byellow\b|黄)/i;
 
 function isPrimaryOobSheetName(sheetName: string): boolean {
   const lower = sheetName.toLowerCase();
@@ -35,8 +34,7 @@ function matchesExplicitCat5eFallbackType(value: unknown): boolean {
   const text = normalizeCell(value);
   if (!text || FIBER_OR_NON_COPPER_PATTERN.test(text)) return false;
   return isYellowCat5eType(text)
-    || EXPLICIT_RED_CAT5E_FALLBACK_PATTERN.test(text)
-    || EXPLICIT_YELLOW_CAT5E_FALLBACK_PATTERN.test(text);
+    || EXPLICIT_RED_CAT5E_FALLBACK_PATTERN.test(text);
 }
 
 export const cat5eOobStrategy = defineStrategy(
@@ -63,8 +61,9 @@ export const cat5eOobStrategy = defineStrategy(
     // yield no rows: scan non-vertical, non-reference, non-workload sheets only for
     // explicit red/yellow Cat 5e copper rows, and annotate the source sheet clearly.
     const fallbackSheets = new Set(
-      context.workbook.SheetNames.filter(sheetName => (
-        !isPrimaryOobSheetName(sheetName)
+      context.workbook.SheetNames.filter((sheetName, index) => (
+        (context.includeHiddenSheets || sheetVisibilityAt(context, index) === 'visible')
+        && !isPrimaryOobSheetName(sheetName)
         && !isVerticalCablingSheetName(sheetName)
         && !isReferenceSheet(sheetName)
         && !isWorkloadSheet(sheetName)

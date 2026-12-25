@@ -138,10 +138,11 @@ export function createImportExcelPresenterHandler(
 
       const files = formData.getAll('file');
       const cableTypes = formData.getAll('cableType');
+      const hiddenSheetFlags = formData.getAll('includeHiddenSheets');
       const hasUnexpectedField = Array.from(formData.keys()).some(
-        field => field !== 'file' && field !== 'cableType',
+        field => field !== 'file' && field !== 'cableType' && field !== 'includeHiddenSheets',
       );
-      if (files.length > 1 || cableTypes.length > 1 || hasUnexpectedField) {
+      if (files.length > 1 || cableTypes.length > 1 || hiddenSheetFlags.length > 1 || hasUnexpectedField) {
         return presenter.failure(INVALID_MULTIPART_FORM);
       }
 
@@ -155,12 +156,27 @@ export function createImportExcelPresenterHandler(
         return presenter.failure(UNSUPPORTED_CABLE_TYPE);
       }
 
+      let includeHiddenSheets = false;
+      if (hiddenSheetFlags.length === 1) {
+        const rawFlag = hiddenSheetFlags[0];
+        if (typeof rawFlag !== 'string') {
+          return presenter.failure(INVALID_MULTIPART_FORM);
+        }
+        const normalizedFlag = rawFlag.trim().toLowerCase();
+        if (normalizedFlag === 'true' || normalizedFlag === '1') {
+          includeHiddenSheets = true;
+        } else if (normalizedFlag !== '' && normalizedFlag !== 'false' && normalizedFlag !== '0') {
+          return presenter.failure(INVALID_MULTIPART_FORM);
+        }
+      }
+
       if (file.size > IMPORT_LIMITS.maxBytes) {
         return presenter.failure(FILE_TOO_LARGE);
       }
 
       const result = deps.importExcel({
         ...(request.headers.get('x-carege-integrity') === '1' ? { includeIntegrity: true } : {}),
+        ...(includeHiddenSheets ? { includeHiddenSheets: true } : {}),
         fileName: file.name,
         mimeType: file.type,
         bytes: new Uint8Array(await file.arrayBuffer()),

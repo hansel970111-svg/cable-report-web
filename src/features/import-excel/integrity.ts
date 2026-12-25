@@ -38,5 +38,5 @@ export function recordError(
 // not separate physical cables. Never deduplicate by line number alone.
 export function isReferenceSheet(name: string): boolean {
   const key = name.trim().replace(/[\s_-]/g, '');
-  return name.trim().startsWith('_') || /^(?:耗材|consumables)(?:统计|汇总|清单|summary|list)?表?$|报价|工[作程]?量汇总|统计表|设备清单|材料清单|施工量验收|拆线施工汇总|^equipmentlist|^pricelist|^quotation|^offer$|^summary$|^bom$|^workload/i.test(key);
+  return name.trim().startsWith('_') || /^(?:耗材|consumables)(?:统计|汇总|清单|summary|list)?表?(?:\d+|\(\d+\)|（\d+）)?$|报价|工[作程]?量汇总|统计表|设备清单|材料清单|施工量验收|拆线施工汇总|^equipmentlist|^pricelist|^quotation|^offer$|^summary$|^bom$|^workload/i.test(key);
 }

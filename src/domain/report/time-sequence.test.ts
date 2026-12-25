@@ -58,12 +58,15 @@ test('uses inclusive 50-second and 90-second interval bounds', () => {
   ]);
 });
 
-test('corrects a pre-09:00 starting time with injected randomness', () => {
+test('preserves a pre-09:00 starting time on the first record and schedules subsequent records in working hours', () => {
   expect(generateWorkingTimes(
     '10-07-2026 08:45:20 AM',
-    1,
-    sequence([0, 0.5]),
-  )).toEqual(['10-07-2026 09:01:30 AM']);
+    2,
+    sequence([0, 0, 0.5]),
+  )).toEqual([
+    '10-07-2026 08:45:20 AM',
+    '10-07-2026 09:01:30 AM',
+  ]);
 });
 
 test('rejects invalid real dates and returns no entries for count zero', () => {
@@ -89,18 +92,88 @@ test('rolls weekend defaultStartingDateTime back to the nearest prior Friday', (
     .toBe('08-07-2026 09:00:00 AM');
 });
 
-test('rolls weekend initial startingDateTime back to Friday when generating working times', () => {
+test('preserves an explicit weekend startingDateTime on the first record and moves subsequent records forward to Monday', () => {
   expect(generateWorkingTimes(
     '11-07-2026 09:30:00 AM',
     2,
-    sequence([0]),
+    sequence([0, 0, 0]),
   )).toEqual([
-    '10-07-2026 09:30:00 AM',
-    '10-07-2026 09:30:50 AM',
+    '11-07-2026 09:30:00 AM',
+    '13-07-2026 09:01:00 AM',
   ]);
   expect(generateWorkingTimes(
     '12-07-2026 08:45:00 AM',
     1,
-    sequence([0, 0]),
-  )).toEqual(['10-07-2026 09:01:00 AM']);
+    sequence([]),
+  )).toEqual(['12-07-2026 08:45:00 AM']);
+});
+
+test('preserves exact off-hours, 18:30, lunch, midnight, cross-day, and EU/US DST transition start times', () => {
+  // 18:30:00 PM must never shift to next morning on record 0; record 1 moves to next working day
+  expect(generateWorkingTimes(
+    '10-07-2026 06:30:00 PM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '10-07-2026 06:30:00 PM',
+    '13-07-2026 09:01:00 AM',
+  ]);
+
+  // Lunch hour 12:15:47 PM preserved on record 0; record 1 moves to afternoon 13:01+
+  expect(generateWorkingTimes(
+    '10-07-2026 12:15:47 PM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '10-07-2026 12:15:47 PM',
+    '10-07-2026 01:01:00 PM',
+  ]);
+
+  // Midnight 12:00:00 AM (00:00:00) on Thursday preserved; record 1 moves to same day 09:01+
+  expect(generateWorkingTimes(
+    '09-07-2026 12:00:00 AM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '09-07-2026 12:00:00 AM',
+    '09-07-2026 09:01:00 AM',
+  ]);
+
+  // Late night cross-day rollover on Thursday 11:59:50 PM -> Friday 09:01+ (does not skip Friday)
+  expect(generateWorkingTimes(
+    '09-07-2026 11:59:50 PM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '09-07-2026 11:59:50 PM',
+    '10-07-2026 09:01:00 AM',
+  ]);
+
+  // Sunday 11:59:50 PM -> Monday 09:01+
+  expect(generateWorkingTimes(
+    '12-07-2026 11:59:50 PM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '12-07-2026 11:59:50 PM',
+    '13-07-2026 09:01:00 AM',
+  ]);
+
+  // EU spring-forward DST Sunday (29-03-2026) and fall-back DST Sunday (25-10-2026)
+  expect(generateWorkingTimes(
+    '29-03-2026 02:30:15 AM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '29-03-2026 02:30:15 AM',
+    '30-03-2026 09:01:00 AM',
+  ]);
+  expect(generateWorkingTimes(
+    '25-10-2026 02:30:15 AM',
+    2,
+    sequence([0, 0, 0]),
+  )).toEqual([
+    '25-10-2026 02:30:15 AM',
+    '26-10-2026 09:01:00 AM',
+  ]);
 });

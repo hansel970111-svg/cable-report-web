@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+
 import type { CableImportRow, CableLengthIssue, CableLengthIssueCode } from '@/domain/report/model';
 import {
   detectLengthDecimalSeparator,
@@ -5,16 +7,19 @@ import {
   matchesRedCableType,
   normalizeCell,
   normalizeIdentifierPunctuation,
-  readDateTime,
+  parseStrictPositiveIntQty,
+  readDateTimeEntry,
   displayIdentifiers,
   isVerticalCablingSheetName,
   readSheetRows,
+  sheetVisibilityAt,
   type DetectedColumns,
   type ExcelRow,
   type VerticalColumnProfile,
 } from '../column-detection';
 import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
 import { readLength } from '../cable-length';
+import { conflict } from '../link-evidence';
 import { destinationPort, endpointIdentity, isRackStatus, RiserEvidence } from '../vertical-evidence';
 import { ImportExcelError, toImportExcelApiFailure } from '../errors';
 import { defineStrategy, recordLimitExceeded, type StrategyExtraction } from './strategy';
@@ -104,6 +109,25 @@ export const verticalCablingStrategy = defineStrategy(
     let pendingRows = 0;
     for (const [index, sheetName] of context.workbook.SheetNames.entries()) {
       const check = context.integrity?.sheets[index] ?? createCheck(sheetName);
+      const visibility = sheetVisibilityAt(context, index);
+      if (visibility !== 'visible') {
+        check.visibility = visibility;
+        if (!context.includeHiddenSheets) {
+          recordIssue(
+            check,
+            visibility === 'veryHidden'
+              ? '深度隐藏工作表（默认不导入，如需纳入请勾选包含隐藏工作表）'
+              : '隐藏工作表（默认不导入，如需纳入请勾选包含隐藏工作表）',
+          );
+          continue;
+        }
+        recordIssue(
+          check,
+          visibility === 'veryHidden'
+            ? '已按选择纳入深度隐藏工作表'
+            : '已按选择纳入隐藏工作表',
+        );
+      }
       if (!isVerticalCablingSheetName(sheetName) || isReferenceSheet(sheetName)) {
         recordIssue(check, '不在垂直布线工作表范围内');
         continue;
@@ -135,11 +159,37 @@ export const verticalCablingStrategy = defineStrategy(
         }
         check.recognized++;
 
-        const rawQtyText = columns.qtyCol >= 0 ? normalizeCell(row[columns.qtyCol]) : '';
-        if (columns.qtyCol >= 0 && /^0+(?:\.0+)?$/.test(rawQtyText)) {
-          check.skipped++;
-          recordIssue(check, '零数量占位已跳过（QTY=0）', rowNumber, firstColumn + columns.qtyCol);
-          continue;
+        let qty = 1;
+        let hasExplicitPositiveIntQty = false;
+        if (columns.qtyCol >= 0) {
+          const parsedQty = parseStrictPositiveIntQty(row[columns.qtyCol]);
+          if (parsedQty.kind === 'zero') {
+            check.skipped++;
+            recordIssue(check, '零数量占位已跳过（QTY=0）', rowNumber, firstColumn + columns.qtyCol);
+            continue;
+          }
+          if (parsedQty.kind === 'empty') {
+            const error = conflict(
+              check,
+              rowNumber,
+              firstColumn + columns.qtyCol,
+              '垂直布线存在数量（QTY）列但该行数量为空，无法确定展开条数，请核对原始记录',
+            );
+            blocking ??= error;
+            continue;
+          }
+          if (parsedQty.kind === 'invalid') {
+            const error = conflict(
+              check,
+              rowNumber,
+              firstColumn + columns.qtyCol,
+              '垂直布线数量（QTY）格式无效，仅支持明确的正整数或 0 占位，禁止截断或默认按 1 处理',
+            );
+            blocking ??= error;
+            continue;
+          }
+          qty = parsedQty.qty;
+          hasExplicitPositiveIntQty = true;
         }
 
         const aPosition = columns.headers.findIndex(v => /^A端?(位置|机柜)$/i.test(normalizeCell(v)));
@@ -169,9 +219,6 @@ export const verticalCablingStrategy = defineStrategy(
           continue;
         }
 
-        const qty = columns.qtyCol >= 0
-          ? Math.max(Number.parseInt(rawQtyText, 10) || 1, 1)
-          : 1;
         if (qty > limits.maxQtyPerRow) {
           recordIssue(check, '单行数量超过展开上限', rowNumber, firstColumn + columns.qtyCol);
           throw new ImportExcelError(
@@ -216,9 +263,17 @@ export const verticalCablingStrategy = defineStrategy(
             });
             continue;
           }
-          if (rack && key && columns.qtyCol >= 0 && /^[1-9]\d*$/.test(rawQtyText)) {
+          if (rack && key && hasExplicitPositiveIntQty) {
             evidence.summary(key, { check, row:rowNumber, column:firstColumn + columns.qtyCol, rack, qty });
           }
+        }
+        const dateTimeLocation = columns.dateTimeCol >= 0
+          ? `${sheetName}!${XLSX.utils.encode_cell({ r: rowNumber - 1, c: firstColumn + columns.dateTimeCol })}`
+          : undefined;
+        const dateTimeEntry = readDateTimeEntry(row, columns.dateTimeCol, dateTimeLocation);
+        if (dateTimeEntry.timeIssue) {
+          recordIssue(check, dateTimeEntry.timeIssue.message, rowNumber,
+            firstColumn + columns.dateTimeCol);
         }
         check.imported += qty;
         for (let expansionIndex = 0; expansionIndex < qty; expansionIndex++) {
@@ -227,7 +282,9 @@ export const verticalCablingStrategy = defineStrategy(
             cableTypeText,
             length,
             ...(lengthIssue ? { lengthIssue } : {}),
-            dateTime: readDateTime(row, columns.dateTimeCol),
+            dateTime: dateTimeEntry.dateTime,
+            ...(dateTimeEntry.rawDateTime ? { rawDateTime: dateTimeEntry.rawDateTime } : {}),
+            ...(dateTimeEntry.timeIssue ? { timeIssue: dateTimeEntry.timeIssue } : {}),
             sourceLabel: null,
             bandwidth: null,
             source: {

@@ -9,7 +9,12 @@ import {
 } from 'react';
 
 import { cableNumberFromCableLabel } from '@/domain/report/cable-rules';
-import type { CableType, ReportDraft } from '@/domain/report/model';
+import { normalizeImportedDateTime } from '@/domain/report/date-time';
+import type {
+  CableRecordTimeAnchor,
+  CableType,
+  ReportDraft,
+} from '@/domain/report/model';
 import {
   defaultRecordIdFactory,
   mapImportedRows,
@@ -53,9 +58,11 @@ export type ReportWorkflow = {
   generationBlockReason: string | null;
   selectFile(file: File | null): void;
   selectCableType(cableType: CableType): void;
+  setIncludeHiddenSheets(include: boolean): void;
   changeSite(site: string): void;
   changeStartingDateTime(value: string): void;
   resequenceAllDateTimes(): void;
+  updateRecordDateTime(id: string, value: string): void;
   applyCableLabels(
     values: ReadonlyMap<string, string>,
     deletedIds?: ReadonlySet<string>,
@@ -113,6 +120,7 @@ function initialSelection(
     cableType: override?.cableType ?? 'Cat 5e',
     site: override?.site ?? '',
     startingDateTime: override?.startingDateTime ?? defaultStartingDateTime(),
+    includeHiddenSheets: override?.includeHiddenSheets ?? false,
   };
 }
 
@@ -383,11 +391,18 @@ export function useReportWorkflow(
     const random = randomRef.current;
     const idFactory = idFactoryRef.current;
     try {
-      const result = await services.importExcel(
-        selection.file,
-        selection.cableType,
-        operation.controller.signal,
-      );
+      const result = selection.includeHiddenSheets
+        ? await services.importExcel(
+            selection.file,
+            selection.cableType,
+            operation.controller.signal,
+            { includeHiddenSheets: true },
+          )
+        : await services.importExcel(
+            selection.file,
+            selection.cableType,
+            operation.controller.signal,
+          );
       if (!isOwnedImport(
         mountedRef.current,
         importOperationRef.current,
@@ -563,6 +578,12 @@ export function useReportWorkflow(
     dispatch({ type: 'selection/changed', patch: { cableType } });
   }, [dispatch, invalidateForMutation]);
 
+  const setIncludeHiddenSheets = useCallback((include: boolean) => {
+    if (Boolean(modelRef.current.selection.includeHiddenSheets) === include) return;
+    invalidateForMutation();
+    dispatch({ type: 'selection/changed', patch: { includeHiddenSheets: include } });
+  }, [dispatch, invalidateForMutation]);
+
   const changeSite = useCallback((site: string) => {
     if (modelRef.current.selection.site === site) return;
     invalidateForMutation();
@@ -574,24 +595,34 @@ export function useReportWorkflow(
     if (current.selection.startingDateTime === value) return;
     const source = editableDraft(current);
     let dateTimes: readonly string[] = [];
+    let timeAnchors: readonly (CableRecordTimeAnchor | undefined)[] | undefined;
     if (source !== null) {
+      const isPreservedSource = (sourceKind?: string) =>
+        sourceKind === 'imported' || sourceKind === 'imported-invalid';
       const generatedCount = source.records.filter(
-        record => record.timeSource !== 'imported',
+        record => !isPreservedSource(record.timeSource),
       ).length;
       const generated = generatedCount > 0
         ? generateWorkingTimes(value, generatedCount, randomRef.current)
         : [];
       let generatedCursor = 0;
+      const anchors: (CableRecordTimeAnchor | undefined)[] = [];
       dateTimes = source.records.map(record => {
-        if (record.timeSource === 'imported') return record.dateTime;
+        if (isPreservedSource(record.timeSource)) {
+          anchors.push(undefined);
+          return record.dateTime;
+        }
+        const anchorIndex = generatedCursor;
         const nextTime = generated[generatedCursor++];
+        anchors.push(anchorIndex === 0 ? 'specified-start' : 'scheduled');
         return nextTime ?? value;
       });
+      timeAnchors = anchors;
     }
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
-      change: { kind: 'starting-date-time', value, dateTimes },
+      change: { kind: 'starting-date-time', value, dateTimes, timeAnchors },
     });
   }, [dispatch, invalidateForMutation]);
 
@@ -608,6 +639,9 @@ export function useReportWorkflow(
     const dateTimes = generated.length === source.records.length
       ? generated
       : source.records.map(() => value);
+    const timeAnchors: CableRecordTimeAnchor[] = source.records.map((_, index) => (
+      index === 0 ? 'specified-start' : 'scheduled'
+    ));
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
@@ -615,8 +649,21 @@ export function useReportWorkflow(
         kind: 'starting-date-time',
         value,
         dateTimes,
+        timeAnchors,
         markAllGenerated: true,
       },
+    });
+  }, [dispatch, invalidateForMutation]);
+
+  const updateRecordDateTime = useCallback((id: string, value: string) => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || !source.records.some(record => record.id === id)) return;
+    const normalized = normalizeImportedDateTime(value);
+    if (normalized === null) return;
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: { kind: 'date-time', id, value: normalized },
     });
   }, [dispatch, invalidateForMutation]);
 
@@ -830,9 +877,11 @@ export function useReportWorkflow(
     generationBlockReason: generationEligibility.reason,
     selectFile,
     selectCableType,
+    setIncludeHiddenSheets,
     changeSite,
     changeStartingDateTime,
     resequenceAllDateTimes,
+    updateRecordDateTime,
     applyCableLabels,
     updateRecordLength,
     applyBulkLength,

@@ -1,4 +1,8 @@
-import type { CableType, ReportDraft } from '@/domain/report/model';
+import type {
+  CableRecordTimeAnchor,
+  CableType,
+  ReportDraft,
+} from '@/domain/report/model';
 import type { ImportIntegrity } from '@/features/import-excel/contracts';
 
 export type WorkflowSelection = {
@@ -6,6 +10,7 @@ export type WorkflowSelection = {
   cableType: CableType;
   site: string;
   startingDateTime: string;
+  includeHiddenSheets?: boolean;
 };
 
 export type WorkflowState =
@@ -43,8 +48,10 @@ export type DraftChange =
       kind: 'starting-date-time';
       value: string;
       dateTimes: readonly string[];
+      timeAnchors?: readonly (CableRecordTimeAnchor | undefined)[];
       markAllGenerated?: boolean;
     }
+  | { kind: 'date-time'; id: string; value: string }
   | {
       kind: 'cable-labels';
       values: ReadonlyMap<string, string>;
@@ -61,7 +68,7 @@ export type DraftChange =
 export type WorkflowAction =
   | {
       type: 'selection/changed';
-      patch: Partial<Pick<WorkflowSelection, 'file' | 'cableType'>>;
+      patch: Partial<Pick<WorkflowSelection, 'file' | 'cableType' | 'includeHiddenSheets'>>;
     }
   | { type: 'draft/changed'; change: DraftChange }
   | { type: 'error/dismissed' }

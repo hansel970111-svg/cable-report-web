@@ -35,7 +35,14 @@ export function importExcel(
 ): ImportExcelResult {
   const workbook = readWorkbook(input, limits);
   if (input.includeIntegrity) {
-    workbook.integrity = { sheets: workbook.sheetNames.map(createCheck) };
+    workbook.integrity = {
+      sheets: workbook.sheetNames.map((name, index) => {
+        const check = createCheck(name);
+        const visibility = workbook.sheetVisibilities?.[index];
+        if (visibility && visibility !== 'visible') check.visibility = visibility;
+        return check;
+      }),
+    };
   }
   let extraction;
   try {
@@ -58,6 +65,9 @@ export function importExcel(
   const repairableLengthCount = extraction.rows.filter(
     row => row.lengthIssue !== undefined,
   ).length;
+  const repairableTimeCount = extraction.rows.filter(
+    row => row.timeIssue !== undefined,
+  ).length;
 
   return {
     rows: extraction.rows,
@@ -69,6 +79,7 @@ export function importExcel(
       detectedColumns: extraction.detectedColumns,
       ...(extraction.lengthWarnings ? { lengthWarnings: extraction.lengthWarnings } : {}),
       ...(repairableLengthCount > 0 ? { repairableLengthCount } : {}),
+      ...(repairableTimeCount > 0 ? { repairableTimeCount } : {}),
       rule: extraction.rows[0].source.rule,
     },
   };

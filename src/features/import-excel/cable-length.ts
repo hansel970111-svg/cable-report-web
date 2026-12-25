@@ -153,7 +153,11 @@ export function readLength(
     );
   };
   if (columns.length === 0) return fail('LENGTH_MISSING');
-  for (const column of mode === 'sumFirstTwoPlus50' ? columns.slice(0, 2) : columns) {
+  const candidateColumns = mode === 'sumFirstTwoPlus50' && columns.length <= 2
+    ? columns.slice(0, 2)
+    : columns;
+  let firstMissingColumn: number | undefined;
+  for (const column of candidateColumns) {
     const cell = source.worksheet?.[XLSX.utils.encode_cell({
       r: source.rowNumber - 1, c: source.firstColumn + column,
     })];
@@ -175,12 +179,31 @@ export function readLength(
       { decimalSeparator: source.decimalSeparators?.get(column) ?? null },
     );
     if ('error' in reading) {
-      if (mode === 'firstNumeric' && reading.error === 'LENGTH_MISSING') continue;
+      if (reading.error === 'LENGTH_MISSING') {
+        if (firstMissingColumn === undefined) firstMissingColumn = column;
+        if (mode === 'firstNumeric' || candidateColumns.length > 2) continue;
+      }
       return fail(reading.error, column);
     }
     if (mode === 'firstNumeric') return reading.metres;
     values.push(reading.metres);
+    if (values.length === 2) return values[0] + values[1] + 50;
   }
   if (mode === 'sumFirstTwoPlus50' && values.length === 2) return values[0] + values[1] + 50;
-  return fail('LENGTH_MISSING', columns[0]);
+  return fail('LENGTH_MISSING', firstMissingColumn ?? columns[0]);
+}
+
+// Extract an explicit patch-cord length suffix from a cable-type spec such as
+// "MPO-SM-10M" or "SM-LC-15M" ONLY when the worksheet has no length column at
+// all. Rejects km optical reach ratings (e.g. "100G-SM/LC/10KM"), speeds, and
+// any ambiguous/range/multi-length specs (e.g. "SM-LC 10m/15m", "SM-LC 5-10M").
+export function parseEmbeddedCableTypeLength(cableTypeText: string): number | null {
+  const normalized = cableTypeText.normalize('NFKC').trim();
+  if (/(?:[<>~约≈≤≥]\s*\d|\d+(?:\.\d+)?\s*(?:m|cm|mm|ft|米)?\s*(?:\/|~|至|或|-)\s*\d+(?:\.\d+)?\s*(?:m|cm|mm|ft|米)\b)/i.test(normalized)) {
+    return null;
+  }
+  const match = /(?:^|(?<![\d.])[-_\s/])(\d+(?:\.\d+)?)\s*(m|cm|mm|ft|米)$/i.exec(normalized);
+  if (!match) return null;
+  const reading = parseLength(`${match[1]}${match[2]}`);
+  return 'metres' in reading ? reading.metres : null;
 }

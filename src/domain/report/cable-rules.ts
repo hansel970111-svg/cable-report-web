@@ -7,11 +7,16 @@ const TEMPLATE_ASSETS: Readonly<Record<CableType, string>> = Object.freeze({
   MPO: 'assets/M138-DE46-P-A-MPO.pdf',
 });
 
-const YELLOW_CAT5E_TYPE_PATTERN = /^(?:rj45\s+)?cat\s*5e\s*\(\s*yellow\s*\)$/i;
+const YELLOW_CAT5E_TYPE_PATTERN =
+  /^(?:(?:rj45\s+)?cat\s*5e\s*(?:[\s_-]*\(\s*(?:yellow|黄|黄网)\s*\)|[\s_-]+(?:yellow|黄)|黄网线?)|(?:yellow|黄)\s*[-_]?\s*cat\s*5e|rj45\s*(?:[\s_-]*\(\s*(?:yellow|黄|黄网)\s*\)|[\s_-]+(?:yellow|黄)(?:\s+copper)?|黄网线?)|黄网线?)$/i;
 
 export function isYellowCat5eType(value: unknown): boolean {
-  const normalized = String(value ?? '').trim();
-  return normalized === '黄网' || YELLOW_CAT5E_TYPE_PATTERN.test(normalized);
+  const normalized = String(value ?? '')
+    .trim()
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/\s+/g, ' ');
+  return normalized.length > 0 && YELLOW_CAT5E_TYPE_PATTERN.test(normalized);
 }
 
 export function cableNumberFromCableLabel(

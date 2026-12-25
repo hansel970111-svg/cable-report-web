@@ -696,21 +696,34 @@ describe('legacy parsing rules', () => {
     });
   });
 
-  it('skips only the ODF segment whose corresponding length is invalid', () => {
-    const result = importExcel(workbookInput([
-      ['Cross Connect', [
-        ['线缆类型', '线号', '线长', '线号', '线长'],
-        ['SM,LC-LC', '#1', '', '#2', 22],
-      ]],
-    ]), 'LC');
+  it('retains the ODF segment with missing length as a repairable draft alongside its valid sibling', () => {
+    const result = importExcel({
+      ...workbookInput([
+        ['Cross Connect', [
+          ['线缆类型', '线号', '线长', '线号', '线长'],
+          ['SM,LC-LC', '#1', '', '#2', 22],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'LC');
 
     expect(result.rows.map(row => ({
       cableNumber: row.cableNumber,
       length: row.length,
+      issueCode: row.lengthIssue?.code,
       expansionIndex: row.source.expansionIndex,
     }))).toEqual([
-      { cableNumber: '#2', length: 22, expansionIndex: 1 },
+      { cableNumber: '#1', length: null, issueCode: 'LENGTH_MISSING', expansionIndex: 0 },
+      { cableNumber: '#2', length: 22, issueCode: undefined, expansionIndex: 1 },
     ]);
+    expect(result.metadata.repairableLengthCount).toBe(1);
+    expect(result.metadata.integrity?.sheets[0]).toMatchObject({
+      recognized: 1,
+      expanded: 2,
+      imported: 2,
+      skipped: 0,
+      needsRepair: 1,
+    });
   });
 
   it('keeps the first Cable Label when duplicate number columns are not an ODF path', () => {
@@ -837,37 +850,57 @@ describe('legacy parsing rules', () => {
     ]);
   });
 
-  it('skips explicit Vertical QTY=0 placeholders with an integrity note while keeping safe fallbacks', () => {
+  it('skips explicit Vertical QTY=0 and unit-suffixed zero placeholders with an integrity note', () => {
     const result = importExcel({
       ...workbookInput([
         ['Vertical Cabling', [
           ['Rack&Room', 'RU', '线缆类型', 'QTY', 'Length'],
-          ['DE46', 'RU01', '红', 2.9, 30],
+          ['DE46', 'RU01', '红', 2, 30],
           ['DE47', 'RU02', '红', 0, 30],
-          ['0', '0', '红', 0, ''],
-          ['', '', '红', '0', ''],
-          ['DE48', 'RU03', '红', -4, 30],
-          ['DE49', 'RU04', '红', 'invalid', 30],
+          ['0', '0', '红', '0.0', ''],
+          ['', '', '红', '0条', ''],
+          ['DE48', 'RU03', '红', '0 pcs', 30],
         ]],
       ]),
       includeIntegrity: true,
     }, 'Cat 5e (Vertical Cabling)');
 
     expect(result.rows.map(row => row.cableNumber)).toEqual([
-      'DE46-01-1', 'DE46-01-2', 'DE48-03-1', 'DE49-04-1',
+      'DE46-01-1', 'DE46-01-2',
     ]);
-    expect(result.rows.map(row => row.source.expansionIndex)).toEqual([0, 1, 0, 0]);
+    expect(result.rows.map(row => row.source.expansionIndex)).toEqual([0, 1]);
     expect(result.metadata.integrity?.sheets[0]).toMatchObject({
-      recognized: 6,
-      expanded: 4,
-      imported: 4,
-      skipped: 3,
+      recognized: 5,
+      expanded: 2,
+      imported: 2,
+      skipped: 4,
     });
     const zeroQtyIssues = result.metadata.integrity?.sheets[0].issues.filter(
       issue => issue.reason.includes('零数量占位已跳过'),
     );
-    expect(zeroQtyIssues).toHaveLength(3);
-    expect(zeroQtyIssues?.map(issue => issue.row)).toEqual([3, 4, 5]);
+    expect(zeroQtyIssues).toHaveLength(4);
+    expect(zeroQtyIssues?.map(issue => issue.row)).toEqual([3, 4, 5, 6]);
+  });
+
+  it.each([
+    ['decimal', 2.9],
+    ['negative', -4],
+    ['ratio', '32/16'],
+    ['text', 'invalid'],
+    ['blank when QTY column exists', ''],
+  ] as const)('rejects ambiguous or invalid Vertical QTY (%s) instead of truncating or defaulting to 1', (_label, badQty) => {
+    expect(() => importExcel({
+      ...workbookInput([
+        ['Vertical Cabling', [
+          ['Rack&Room', 'RU', '线缆类型', 'QTY', 'Length'],
+          ['DE46', 'RU01', '红', badQty, 30],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'Cat 5e (Vertical Cabling)')).toThrow(expect.objectContaining({
+      code: 'ROW_EVIDENCE_CONFLICT',
+      location: 'Vertical Cabling!D2',
+    }));
   });
 
   it('does not apply the yellow Cat5e rule to Vertical Cabling', () => {

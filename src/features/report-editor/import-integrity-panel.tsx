@@ -61,10 +61,22 @@ function SheetReview({ sheet }: { sheet: Sheet }) {
     ...(sheet.linked ? [['已关联（不重计）', sheet.linked] as const] : []),
     ...(sheet.inactive ? [['空分段槽', sheet.inactive] as const] : []),
   ] as const;
+  const visibilityLabel = sheet.visibility === 'veryHidden'
+    ? '深度隐藏'
+    : sheet.visibility === 'hidden'
+      ? '隐藏表'
+      : null;
   return (
     <article aria-label={sheet.sheetName} className="space-y-2 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-semibold">{sheet.sheetName}</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-semibold">{sheet.sheetName}</h3>
+          {visibilityLabel && (
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+              {visibilityLabel}
+            </span>
+          )}
+        </div>
         <dl className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
           {counts.map(([label, count]) => (
             <div key={label} className="flex gap-1">

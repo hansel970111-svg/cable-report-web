@@ -13,12 +13,29 @@ export type CableLengthIssue = {
   rawValue?: string;
 };
 
+export type CableTimeIssueCode =
+  | 'TIME_INVALID'
+  | 'TIME_AMBIGUOUS';
+
+export type CableTimeIssue = {
+  code: CableTimeIssueCode;
+  message: string;
+  location?: string;
+  rawValue?: string;
+};
+
+export type CableResultSource = 'simulated' | 'imported';
+
 export type CableImportRow = {
   cableNumber: string;
   cableTypeText: string;
   length: number | null;
   lengthIssue?: CableLengthIssue;
   dateTime: string | null;
+  rawDateTime?: string | null;
+  timeIssue?: CableTimeIssue;
+  importedResult?: 'PASS' | 'FAIL';
+  resultSource?: CableResultSource;
   sourceLabel: string | null;
   bandwidth: string | null;
   source: {
@@ -29,7 +46,12 @@ export type CableImportRow = {
   };
 };
 
-export type CableRecordTimeSource = 'imported' | 'generated';
+export type CableRecordTimeSource =
+  | 'imported'
+  | 'imported-invalid'
+  | 'generated';
+
+export type CableRecordTimeAnchor = 'specified-start' | 'scheduled';
 
 export type CableRecord = {
   id: string;
@@ -37,11 +59,15 @@ export type CableRecord = {
   cableNumber: string;
   limit: string;
   result: 'PASS' | 'FAIL';
+  resultSource?: CableResultSource;
   length: number;
   lengthIssue?: CableLengthIssue;
   nextMargin: number;
   dateTime: string;
+  rawDateTime?: string;
+  timeIssue?: CableTimeIssue;
   timeSource?: CableRecordTimeSource;
+  timeAnchor?: CableRecordTimeAnchor;
 };
 
 export type ReportDraft = {

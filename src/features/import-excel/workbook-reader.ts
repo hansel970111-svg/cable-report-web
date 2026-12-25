@@ -1,6 +1,11 @@
 import * as XLSX from 'xlsx';
 
-import type { ExcelFileInput, ImportLimits, WorkbookContext } from './contracts';
+import type {
+  ExcelFileInput,
+  ImportLimits,
+  SheetVisibility,
+  WorkbookContext,
+} from './contracts';
 import { ImportExcelError } from './errors';
 
 const XLS_MIME = 'application/vnd.ms-excel';
@@ -81,10 +86,19 @@ export function readWorkbook(
 
   try {
     const workbook = XLSX.read(input.bytes, { type: 'array', cellDates: true, cellNF: true, bookVBA: false, cellHTML: false });
+    const workbookSheets = workbook.Workbook?.Sheets ?? [];
+    const sheetVisibilities: SheetVisibility[] = workbook.SheetNames.map((_, index) => {
+      const hidden = workbookSheets[index]?.Hidden;
+      if (hidden === 2) return 'veryHidden';
+      if (hidden === 1) return 'hidden';
+      return 'visible';
+    });
     return {
       workbook,
       fileName: input.fileName,
       sheetNames: [...workbook.SheetNames],
+      sheetVisibilities,
+      ...(input.includeHiddenSheets ? { includeHiddenSheets: true } : {}),
     };
   } catch {
     throw new ImportExcelError(

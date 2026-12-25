@@ -65,9 +65,15 @@ describe('template variants and source integrity', () => {
     ]]], sheet => {
       sheet['!merges'] = ['A1:B1','C1:D1','E1:E2','B3:B4'].map(x => XLSX.utils.decode_range(x));
     }), 'LC');
-    expect(result.rows.map(r => [r.cableNumber, r.length])).toEqual([['1', 18], ['2', 19], ['4', 15]]);
+    expect(result.rows.map(r => [r.cableNumber, r.length, r.lengthIssue?.code])).toEqual([
+      ['1', 18, undefined],
+      ['2', 19, undefined],
+      ['3', null, 'LENGTH_MISSING'],
+      ['4', 15, undefined],
+    ]);
     expect(result.metadata.integrity?.sheets[0]).toMatchObject({
-      recognized: 2, expanded: 4, imported: 3, skipped: 1, issues: [{ row: 4, column: 'B', segment: 1 }],
+      recognized: 2, expanded: 4, imported: 4, skipped: 0, needsRepair: 1,
+      issues: [{ row: 4, column: 'B', segment: 1 }],
     });
   });
 

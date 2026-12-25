@@ -20,6 +20,7 @@ import {
   recordNonLengthValidationMessage,
   siteValidationMessage,
 } from '@/domain/report/schema';
+import { assessScheduleWarnings } from '@/domain/report/time-sequence';
 import { UpdateDialog } from '@/features/app-update/update-dialog';
 import type { WorkflowState } from '@/features/report-workflow/model';
 import type { ReportWorkflowServices } from '@/features/report-workflow/services';
@@ -110,6 +111,11 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const [bulkLengthInput, setBulkLengthInput] = useState('');
   const [bulkLengthMode, setBulkLengthMode] = useState<BulkLengthMode>('exact');
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [inlineEditState, setInlineEditState] = useState<{
+    active: boolean;
+    error: string | null;
+  }>({ active: false, error: null });
+  const [scheduleConfirmedKey, setScheduleConfirmedKey] = useState<string | null>(null);
 
   const shellRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<VirtualRecordTableHandle>(null);
@@ -126,6 +132,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const summary = useMemo(() => {
     let passCount = 0;
     let failCount = 0;
+    let importedResultCount = 0;
     let totalLength = 0;
     let importedTimeCount = 0;
     const anomalyIds = new Set<string>();
@@ -138,6 +145,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
         const record = records[index];
         if (record.result === 'PASS') passCount++;
         else failCount++;
+        if (record.resultSource === 'imported') importedResultCount++;
         if (Number.isFinite(record.length)) totalLength += record.length;
         if (record.timeSource === 'imported') importedTimeCount++;
       }
@@ -146,6 +154,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
         const record = records[index];
         if (record.result === 'PASS') passCount++;
         else failCount++;
+        if (record.resultSource === 'imported') importedResultCount++;
         if (!record.lengthIssue && Number.isFinite(record.length)) {
           totalLength += record.length;
         }
@@ -170,6 +179,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
     return {
       passCount,
       failCount,
+      importedResultCount,
       totalLength,
       importedTimeCount,
       anomalyIds,
@@ -225,8 +235,28 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const integrity = importFailed
     ? state.integrity
     : draft && workflow.model.draftIntegrity;
+  const scheduleWarnings = useMemo(
+    () => (draft ? assessScheduleWarnings(workflow.selection.startingDateTime, records) : []),
+    [draft, records, workflow.selection.startingDateTime],
+  );
+  const scheduleKey = draft
+    ? `${draft.revision}:${workflow.selection.startingDateTime}:${scheduleWarnings.map(w => w.code).join(',')}`
+    : null;
+  const scheduleConfirmationRequired = scheduleWarnings.length > 0
+    && scheduleConfirmedKey !== scheduleKey;
+  const effectiveCanGenerate = workflow.canGenerate
+    && !inlineEditState.active
+    && !scheduleConfirmationRequired;
+  const inlineBlockReason = inlineEditState.active
+    ? (inlineEditState.error
+      ? `当前行内编辑无效（${inlineEditState.error}），请修正后按 Enter 确认，或按 Esc 取消后再生成报告。`
+      : '当前存在未提交的行内编辑，请按 Enter 确认或按 Esc 取消后再生成报告。')
+    : null;
+  const scheduleBlockReason = scheduleConfirmationRequired
+    ? '当前测试时间存在时段/跨日/来源提醒，请先核对并勾选确认后再生成报告。'
+    : null;
   const generationBlockReason = siteValidationMessage(workflow.selection.site) === null
-    ? workflow.generationBlockReason
+    ? (workflow.generationBlockReason ?? inlineBlockReason ?? scheduleBlockReason)
     : null;
   const operationInProgress = workflow.state.status === 'importing'
     || workflow.state.status === 'generating'
@@ -256,7 +286,16 @@ export function ReportEditor({ services }: ReportEditorProps) {
     }
   }, [filteredView.filteredRecords]);
 
+  const handleInlineEditStateChange = useCallback((active: boolean, error: string | null) => {
+    setInlineEditState(previous => (
+      previous.active === active && previous.error === error
+        ? previous
+        : { active, error }
+    ));
+  }, []);
+
   const leaveEditing = useCallback(() => {
+    tableRef.current?.clearInlineEdit();
     draftStore.clear();
     setPendingDeletes(new Set());
     setBatchEditError(null);
@@ -268,6 +307,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
   }, []);
 
   const resetPreviewControls = useCallback(() => {
+    tableRef.current?.clearInlineEdit();
     setFilterMode('all');
     setSearchQuery('');
     setSelectedIds(new Set());
@@ -276,9 +316,11 @@ export function ReportEditor({ services }: ReportEditorProps) {
     setBulkPanelOverride(null);
     setBulkScope('missing');
     setBulkError(null);
+    setScheduleConfirmedKey(null);
   }, []);
 
   const cancelEditingForSelection = useCallback(() => {
+    tableRef.current?.clearInlineEdit();
     draftStore.clear();
     setPendingDeletes(new Set());
     setBatchEditError(null);
@@ -375,6 +417,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
       return;
     }
     setBulkError(null);
+    tableRef.current?.clearInlineEdit();
     workflow.applyBulkLength(targetIds, parsed.metres, bulkLengthMode);
   }, [bulkLengthInput, bulkLengthMode, bulkScope, resolveBulkTargetIds, workflow]);
 
@@ -384,8 +427,16 @@ export function ReportEditor({ services }: ReportEditorProps) {
     const parsedLengths = new Map<string, number>();
     const invalidLengths: Array<{ id: string; error: string }> = [];
     if (lengthSnapshot.size > 0) {
+      const recordById = new Map(records.map(record => [record.id, record]));
       lengthSnapshot.forEach((rawLength, id) => {
         if (pendingDeletes.has(id)) return;
+        const existingRecord = recordById.get(id);
+        // If a row already entered as a missing/invalid-length draft and the user
+        // leaves its input blank, keep the existing repairable lengthIssue intact
+        // so other valid batch edits can still be saved safely.
+        if (rawLength.trim() === '' && existingRecord?.lengthIssue !== undefined) {
+          return;
+        }
         const parsed = parseEditableLength(rawLength);
         if ('metres' in parsed) {
           parsedLengths.set(id, parsed.metres);
@@ -413,6 +464,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
       return;
     }
     setBatchEditError(null);
+    tableRef.current?.clearInlineEdit();
     workflow.applyCableLabels(
       labelSnapshot,
       pendingDeletes,
@@ -421,7 +473,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
     draftStore.clear();
     setPendingDeletes(new Set());
     setEditing(false);
-  }, [draftStore, filterMode, filteredView.filteredRecords, pendingDeletes, searchQuery, workflow]);
+  }, [draftStore, filterMode, filteredView.filteredRecords, pendingDeletes, records, searchQuery, workflow]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -466,6 +518,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
         cableType={workflow.selection.cableType}
         site={workflow.selection.site}
         startingDateTime={workflow.selection.startingDateTime}
+        includeHiddenSheets={Boolean(workflow.selection.includeHiddenSheets)}
         importing={workflow.state.status === 'importing'}
         operationInProgress={operationInProgress}
         hasDraftRecords={records.length > 0}
@@ -478,9 +531,19 @@ export function ReportEditor({ services }: ReportEditorProps) {
           cancelEditingForSelection();
           workflow.selectCableType(cableType);
         }}
+        onIncludeHiddenSheetsChange={include => {
+          cancelEditingForSelection();
+          workflow.setIncludeHiddenSheets(include);
+        }}
         onSiteChange={workflow.changeSite}
-        onStartingDateTimeChange={workflow.changeStartingDateTime}
-        onResequenceAllDateTimes={workflow.resequenceAllDateTimes}
+        onStartingDateTimeChange={value => {
+          tableRef.current?.clearInlineEdit();
+          workflow.changeStartingDateTime(value);
+        }}
+        onResequenceAllDateTimes={() => {
+          tableRef.current?.clearInlineEdit();
+          workflow.resequenceAllDateTimes();
+        }}
         onImport={async () => {
           cancelEditingForSelection();
           await workflow.importSelected();
@@ -529,8 +592,9 @@ export function ReportEditor({ services }: ReportEditorProps) {
               state={workflow.state}
               recordCount={records.length}
               editing={editing}
-              canGenerate={workflow.canGenerate}
+              canGenerate={effectiveCanGenerate}
               onBeginEditing={() => {
+                tableRef.current?.clearInlineEdit();
                 draftStore.clear();
                 setPendingDeletes(new Set());
                 setBatchEditError(null);
@@ -538,7 +602,10 @@ export function ReportEditor({ services }: ReportEditorProps) {
               }}
               onSaveEditing={handleSaveBatchEditing}
               onCancelEditing={leaveEditing}
-              onGenerate={workflow.generateAndSave}
+              onGenerate={async () => {
+                if (!effectiveCanGenerate) return;
+                await workflow.generateAndSave();
+              }}
               onCancelOperation={workflow.cancel}
             />
           </CardHeader>
@@ -546,6 +613,28 @@ export function ReportEditor({ services }: ReportEditorProps) {
             {editing && batchEditError !== null && (
               <div role="alert" className="workflow-error report-batch-edit-error">
                 <p>{batchEditError}</p>
+              </div>
+            )}
+            {scheduleWarnings.length > 0 && !editing && (
+              <div role="region" aria-label="时间边界确认" className="report-schedule-warning">
+                <p className="report-schedule-warning-title">测试时间边界与来源提醒</p>
+                <ul className="report-schedule-warning-list">
+                  {scheduleWarnings.map(warning => (
+                    <li key={warning.code}>{warning.message}</li>
+                  ))}
+                </ul>
+                <label className="report-schedule-confirm">
+                  <input
+                    type="checkbox"
+                    checked={!scheduleConfirmationRequired}
+                    onChange={event => {
+                      setScheduleConfirmedKey(event.target.checked ? scheduleKey : null);
+                    }}
+                  />
+                  <span>
+                    已核对以上时间设置，确认按当前预览首条时间（{records[0]?.dateTime}）及排程导出报告
+                  </span>
+                </label>
               </div>
             )}
             {records.length > 0 && (
@@ -563,6 +652,14 @@ export function ReportEditor({ services }: ReportEditorProps) {
                   </span>
                   <span className="report-summary-chip report-summary-chip-fail">
                     FAIL <strong>{summary.failCount}</strong>
+                  </span>
+                  <span className="report-summary-chip">
+                    结果口径{' '}
+                    <strong>
+                      {summary.importedResultCount > 0
+                        ? `实测 ${summary.importedResultCount} / 模拟 ${records.length - summary.importedResultCount}`
+                        : '软件模拟（非仪器实测）'}
+                    </strong>
                   </span>
                   <span className="report-summary-chip">
                     预计总长度{' '}
@@ -772,6 +869,8 @@ export function ReportEditor({ services }: ReportEditorProps) {
                 onToggleSelectAllVisible={toggleSelectAllVisible}
                 onDraftLengthChange={clearBatchEditError}
                 onUpdateRecordLength={(id, metres) => workflow.updateRecordLength(id, metres, 'exact')}
+                onUpdateRecordDateTime={workflow.updateRecordDateTime}
+                onInlineEditStateChange={handleInlineEditStateChange}
                 onDelete={editing ? togglePendingDelete : workflow.deleteRecord}
               />
             )}
