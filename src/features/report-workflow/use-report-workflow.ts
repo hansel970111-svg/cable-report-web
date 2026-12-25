@@ -200,7 +200,6 @@ export function useReportWorkflow(
     () => createInitialWorkflowModel(initialSelection(options.initialSelection)),
   );
   const modelRef = useRef(model);
-  modelRef.current = model;
 
   const mountedRef = useRef(true);
   const servicesRef = useRef(options.services);
@@ -208,10 +207,22 @@ export function useReportWorkflow(
   const idFactoryRef = useRef(options.idFactory ?? defaultRecordIdFactory);
   const createOperationIdRef = useRef(options.createOperationId);
   const operationSequenceRef = useRef(0);
-  servicesRef.current = options.services;
-  randomRef.current = options.random ?? mathRandomSource;
-  idFactoryRef.current = options.idFactory ?? defaultRecordIdFactory;
-  createOperationIdRef.current = options.createOperationId;
+
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
+
+  useEffect(() => {
+    servicesRef.current = options.services;
+    randomRef.current = options.random ?? mathRandomSource;
+    idFactoryRef.current = options.idFactory ?? defaultRecordIdFactory;
+    createOperationIdRef.current = options.createOperationId;
+  }, [
+    options.services,
+    options.random,
+    options.idFactory,
+    options.createOperationId,
+  ]);
 
   const importOperationRef = useRef<ImportOperation | null>(null);
   const generateOperationRef = useRef<GenerateOperation | null>(null);

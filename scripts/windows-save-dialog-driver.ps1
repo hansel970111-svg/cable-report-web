@@ -366,6 +366,12 @@ try {
         foreach ($w in $wins) {
           try {
             $title = [string]$w.Current.Name
+            $cls = [string]$w.Current.ClassName
+            $rect = $w.Current.BoundingRectangle
+            if ($cls -eq 'Chrome_WidgetWin_1' -and $rect.Width -gt 200 -and $rect.Height -gt 200 -and -not [string]::IsNullOrWhiteSpace($title)) {
+              $mainWin = $w
+              break
+            }
             if ($title -like '*线缆测试报告编辑器*' -or $title -like '*Cable Report Generator*') {
               $mainWin = $w
               break
@@ -377,8 +383,13 @@ try {
       }
 
       if ($null -eq $mainWin) {
+        $seenWins = @(Get-TopWindowsForProcess $proc.Id | ForEach-Object {
+          try { "$($_.Current.ClassName):$($_.Current.Name)" } catch { "err" }
+        })
+        $failShot = if ($attempt -eq 1) { $shot1 } else { $shot2 }
+        if ($failShot) { [void](Save-DesktopScreenshot $failShot) }
         try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-        throw "Main window did not appear within ${timeoutMs}ms on launch attempt $attempt"
+        throw "Main window did not appear within ${timeoutMs}ms on launch attempt $attempt (seen windows: $($seenWins -join ' | '))"
       }
 
       # Allow renderer to finish painting

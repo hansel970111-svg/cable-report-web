@@ -68,7 +68,7 @@ test('dependency verifier accepts the trusted root importer', async () => {
 
 test('dependency verifier rejects a direct specifier mismatch', async () => {
   const { packageJson, lockfile } = await trustedInputs();
-  const tampered = lockfile.replace('specifier: 16.2.11', 'specifier: 16.2.9');
+  const tampered = lockfile.replace('specifier: 16.4.6', 'specifier: 16.4.0');
   expect(tampered).not.toBe(lockfile);
 
   await expect(runVerifier(packageJson, tampered)).rejects.toMatchObject({
@@ -79,8 +79,8 @@ test('dependency verifier rejects a direct specifier mismatch', async () => {
 test('dependency verifier rejects a resolved exact-version mismatch', async () => {
   const { packageJson, lockfile } = await trustedInputs();
   const tampered = lockfile.replace(
-    '      zod:\n        specifier: 4.4.3\n        version: 4.4.3',
-    '      zod:\n        specifier: 4.4.3\n        version: 3.25.76',
+    '      zod:\n        specifier: 4.6.7\n        version: 4.6.7',
+    '      zod:\n        specifier: 4.6.7\n        version: 3.25.76',
   );
   expect(tampered).not.toBe(lockfile);
 
