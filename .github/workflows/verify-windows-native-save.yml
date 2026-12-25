@@ -7,9 +7,6 @@ on:
         description: Optional Desktop packaged E2E run ID whose Windows installer should be verified directly
         required: false
         type: string
-  push:
-    branches:
-      - "verify/win-native-*"
 
 permissions:
   actions: read
