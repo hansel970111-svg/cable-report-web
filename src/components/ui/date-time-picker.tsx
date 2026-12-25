@@ -309,6 +309,7 @@ export function DateTimePicker({ value, onChange, className, disabled }: DateTim
           onBlur={() => commitSexagesimalDraft('minute')}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
+              e.preventDefault();
               commitSexagesimalDraft('minute');
             }
           }}
@@ -330,6 +331,7 @@ export function DateTimePicker({ value, onChange, className, disabled }: DateTim
           onBlur={() => commitSexagesimalDraft('second')}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
+              e.preventDefault();
               commitSexagesimalDraft('second');
             }
           }}

@@ -1149,4 +1149,27 @@ describe('Repairable drafts, bulk length editing, filtering, and anomaly navigat
       { includeHiddenSheets: true },
     );
   });
+
+  it('commits minute and second Enter without re-submitting the import form', async () => {
+    const user = userEvent.setup();
+    const importMock = vi.fn(async () => importResult(2));
+    const services = makeServices({ importExcel: importMock });
+    render(<ReportEditor services={services} />);
+
+    await selectAndImport(user);
+    await screen.findByRole('table');
+    expect(importMock).toHaveBeenCalledTimes(1);
+
+    const minuteInput = screen.getByLabelText('分钟');
+    await user.clear(minuteInput);
+    await user.type(minuteInput, '15{Enter}');
+
+    const secondInput = screen.getByLabelText('秒');
+    await user.clear(secondInput);
+    await user.type(secondInput, '30{Enter}');
+
+    expect(importMock).toHaveBeenCalledTimes(1);
+    expect(minuteInput).toHaveValue('15');
+    expect(secondInput).toHaveValue('30');
+  });
 });

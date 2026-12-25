@@ -488,19 +488,22 @@ async function main() {
 
     const updaterState = await page.evaluate(async () => {
       const api = window.cableReport;
-      const state = await api.getUpdateState();
-      return { hasBridge: Boolean(api), state };
+      const initialState = await api.getUpdateState();
+      const checkedState = await api.checkForUpdates();
+      return { hasBridge: Boolean(api), initialState, checkedState };
     });
     if (
       !updaterState.hasBridge
-      || !updaterState.state
-      || updaterState.state.phase === 'unsupported'
-      || updaterState.state.currentVersion !== pkgJson.version
+      || !updaterState.initialState
+      || updaterState.initialState.phase === 'unsupported'
+      || updaterState.initialState.currentVersion !== pkgJson.version
+      || !updaterState.checkedState
+      || !['up-to-date', 'available'].includes(updaterState.checkedState.phase)
     ) {
-      throw new Error(`Expected installed Windows app to expose supported updater bridge for ${pkgJson.version}: ${JSON.stringify(updaterState)}`);
+      throw new Error(`Expected installed Windows app updater bridge and live check to work for ${pkgJson.version}: ${JSON.stringify(updaterState)}`);
     }
     evidence.updaterBridgeCheck = updaterState;
-    console.log(`[win-native-save] Installed app ready (PID=${electronProc.pid}), updater phase=${updaterState.state.phase}, version=${updaterState.state.currentVersion}`);
+    console.log(`[win-native-save] Installed app ready (PID=${electronProc.pid}), updater initial=${updaterState.initialState.phase}, liveCheck=${updaterState.checkedState.phase}, version=${updaterState.initialState.currentVersion}`);
 
     // Prepare directories for real Save As scenarios
     const normalDir = path.join(options.testRoot, 'normal');
@@ -984,6 +987,12 @@ async function main() {
     await page.screenshot({ path: path.join(screenshotsDir, '10-final-app-state.png') });
     await page.close();
   } catch (error) {
+    try {
+      const pages = browser?.contexts().flatMap(ctx => ctx.pages()) || [];
+      if (pages[0]) {
+        await pages[0].screenshot({ path: path.join(screenshotsDir, '99-failure-state.png') });
+      }
+    } catch {}
     console.error('[win-native-save] App stdout:', appStdout.join('').slice(-4000));
     console.error('[win-native-save] App stderr:', appStderr.join('').slice(-4000));
     throw error;
