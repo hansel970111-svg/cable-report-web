@@ -287,29 +287,51 @@ function assertPdfMatchesPreview(pdfInfo, previewRows, cableType) {
 
 function spawnExclusiveLock(filePath) {
   const script = `
-$p = $args[0]
+$ErrorActionPreference = 'Stop'
+$p = $env:LOCK_TARGET
+if ([string]::IsNullOrWhiteSpace($p)) { throw 'Missing LOCK_TARGET' }
 $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-[Console]::Out.WriteLine("LOCKED")
+[Console]::Out.WriteLine("LOCKED:" + $fs.Length)
 [Console]::Out.Flush()
 [Console]::In.ReadLine() | Out-Null
 $fs.Dispose()
 `;
   const child = spawn(
     'powershell.exe',
-    ['-NoProfile', '-Command', script, filePath],
-    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+    ['-NoProfile', '-Command', script],
+    {
+      env: { ...process.env, LOCK_TARGET: filePath },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
   );
   return new Promise((resolve, reject) => {
     let stdout = '';
     let stderr = '';
+    let settled = false;
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       child.kill();
       reject(new Error(`Timed out acquiring file lock on ${filePath}: ${stderr}`));
     }, 10_000);
     child.stderr?.on('data', chunk => { stderr += String(chunk); });
     child.stdout?.on('data', chunk => {
       stdout += String(chunk);
-      if (stdout.includes('LOCKED')) {
+      if (!settled && stdout.includes('LOCKED:')) {
+        // Verify from Node that the file is truly exclusively locked on Windows
+        try {
+          const fd = fs.openSync(filePath, 'r+');
+          fs.closeSync(fd);
+          settled = true;
+          clearTimeout(timer);
+          child.kill();
+          reject(new Error(`Expected exclusive lock on ${filePath}, but Node was able to open it`));
+          return;
+        } catch {
+          // Expected EBUSY / EPERM: lock is confirmed active!
+        }
+        settled = true;
         clearTimeout(timer);
         resolve({
           release: async () => {
@@ -326,9 +348,19 @@ $fs.Dispose()
         });
       }
     });
+    child.once('close', code => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(`Lock helper exited early (code=${code}): ${stderr || stdout}`));
+      }
+    });
     child.once('error', error => {
-      clearTimeout(timer);
-      reject(error);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   });
 }
