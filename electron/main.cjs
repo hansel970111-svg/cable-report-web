@@ -213,9 +213,11 @@ async function startNextServer() {
   const origin = `http://${hostname}:${port}`;
   const dev = !app.isPackaged && process.env.ELECTRON_NEXT_DEV !== 'false';
 
-  if (!app.isPackaged) {
-    process.chdir(appRoot);
-  }
+  // Keep process.cwd() on the same drive/directory as app.asar in packaged builds.
+  // Next.js standalone resolves relativeProjectDir via path.relative(process.cwd(), dir)
+  // and later joins it back with path.join(process.cwd(), relativeProjectDir), which breaks
+  // on Windows when launched from a different drive than the installation directory.
+  process.chdir(app.isPackaged ? resourcesRoot : appRoot);
   process.env.COZE_WORKSPACE_PATH = appRoot;
   process.env.CABLE_RESOURCES_PATH = resourcesRoot;
   process.env.COZE_PROJECT_ENV = dev ? 'DEV' : 'PROD';

@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import weakref
 
 import fitz
 
@@ -33,7 +34,7 @@ FONT_NAME_MAP = {
 # ,
 FONT_SIZE_FACTOR = 1.0
 DEFAULT_FONT_SIZE = 8.0
-_PAGE_FONT_CACHE = set()
+_DOC_FONT_CACHE = weakref.WeakKeyDictionary()
 _TEXTWRITER_FONT_CACHE = {}
 
 _ROW_IMAGE_FIRST_RECTS = {
@@ -86,8 +87,20 @@ def save_pdf_compact(doc, output_path):
         doc.save(output_path, encryption=fitz.PDF_ENCRYPT_NONE)
 
 
-def _page_font_key(page, fontname):
-    return (id(page.parent), page.xref, fontname)
+def _ensure_page_font(page, fontfile, fontname):
+    doc = page.parent
+    try:
+        cache = _DOC_FONT_CACHE.setdefault(doc, set())
+    except TypeError:
+        if any(font[4] == fontname for font in page.get_fonts(full=False)):
+            return
+        page.insert_font(fontfile=fontfile, fontname=fontname)
+        return
+
+    key = (page.xref, fontname)
+    if key not in cache:
+        page.insert_font(fontfile=fontfile, fontname=fontname)
+        cache.add(key)
 
 
 def _draw_clear_rect(page, rect):
@@ -279,19 +292,13 @@ def _insert_text_with_font_fitted(
     if fontname == 'calibri':
         if os.path.exists(CALIBRI_REGULAR_FONT):
             actual_fontname = "CalibriRegular"
-            cache_key = _page_font_key(page, actual_fontname)
-            if cache_key not in _PAGE_FONT_CACHE:
-                page.insert_font(fontfile=CALIBRI_REGULAR_FONT, fontname=actual_fontname)
-                _PAGE_FONT_CACHE.add(cache_key)
+            _ensure_page_font(page, CALIBRI_REGULAR_FONT, actual_fontname)
         else:
             actual_fontname = "helv"
     elif fontname == 'calibri-bold':
         if os.path.exists(CALIBRI_BOLD_FONT):
             actual_fontname = "CalibriBold"
-            cache_key = _page_font_key(page, actual_fontname)
-            if cache_key not in _PAGE_FONT_CACHE:
-                page.insert_font(fontfile=CALIBRI_BOLD_FONT, fontname=actual_fontname)
-                _PAGE_FONT_CACHE.add(cache_key)
+            _ensure_page_font(page, CALIBRI_BOLD_FONT, actual_fontname)
         else:
             actual_fontname = "hebo"
     else:

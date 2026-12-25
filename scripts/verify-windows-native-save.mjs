@@ -137,14 +137,22 @@ async function waitForCdpReady(port, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (response.ok) return;
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (response.ok) {
+        const targets = await response.json();
+        if (
+          Array.isArray(targets)
+          && targets.some(t => t?.type === 'page' && String(t?.url || '').startsWith('http://127.0.0.1:'))
+        ) {
+          return;
+        }
+      }
     } catch {
       // Wait for Electron main window and DevTools endpoint.
     }
     await delay(250);
   }
-  throw new Error(`CDP endpoint on port ${port} did not become ready within ${timeoutMs} ms`);
+  throw new Error(`CDP page target on port ${port} did not become ready within ${timeoutMs} ms`);
 }
 
 function readPdfWithPyMuPDF(pdfPath, cableType) {
@@ -462,7 +470,9 @@ async function main() {
       windowsHide: false,
     },
   );
+  const appStdout = [];
   const appStderr = [];
+  electronProc.stdout?.on('data', chunk => appStdout.push(String(chunk)));
   electronProc.stderr?.on('data', chunk => appStderr.push(String(chunk)));
 
   const readonlyDir = path.join(options.testRoot, 'readonly_dir');
@@ -470,8 +480,8 @@ async function main() {
   try {
     await waitForCdpReady(options.cdpPort, 60_000);
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${options.cdpPort}`);
-    const contexts = browser.contexts();
-    const page = contexts[0]?.pages()[0];
+    const allPages = browser.contexts().flatMap(ctx => ctx.pages());
+    const page = allPages.find(p => p.url().startsWith('http://127.0.0.1:')) || allPages[0];
     if (!page) throw new Error('Connected over CDP but found no Electron BrowserWindow page');
     await page.locator('[data-cable-editor-ready="true"]').waitFor({ state: 'attached', timeout: 60_000 });
     await page.getByRole('heading', { name: '线缆测试报告编辑器' }).waitFor({ state: 'visible', timeout: 30_000 });
@@ -968,6 +978,10 @@ async function main() {
 
     await page.screenshot({ path: path.join(screenshotsDir, '10-final-app-state.png') });
     await page.close();
+  } catch (error) {
+    console.error('[win-native-save] App stdout:', appStdout.join('').slice(-4000));
+    console.error('[win-native-save] App stderr:', appStderr.join('').slice(-4000));
+    throw error;
   } finally {
     await browser?.close().catch(() => undefined);
     // Wait for Electron process to exit cleanly after closing window

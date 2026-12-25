@@ -402,6 +402,10 @@ try {
       $titleObserved = [string]$mainWin.Current.Name
       $shotPath = if ($attempt -eq 1) { $shot1 } else { $shot2 }
       $shotOk = Save-DesktopScreenshot $shotPath
+      if ($titleObserved -notlike '*线缆测试报告编辑器*') {
+        try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        throw "Installed app rendered unexpected window title '$titleObserved' on launch attempt $attempt (expected '线缆测试报告编辑器')"
+      }
 
       # Close cleanly via UIA WindowPattern or WM_CLOSE
       $wpObj = $null
