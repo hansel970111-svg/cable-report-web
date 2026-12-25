@@ -872,7 +872,7 @@ async function main() {
     // === SCENARIO 5B: Unwritable Read-Only Directory -> No Write + Recovery Retry ===
     {
       const username = process.env.USERNAME || 'runneradmin';
-      const denyRes = spawnSync('icacls', [readonlyDir, '/deny', `${username}:(W,AD,WD,DC)`], {
+      const denyRes = spawnSync('icacls', [readonlyDir, '/deny', `${username}:(WD,AD)`], {
         encoding: 'utf8',
         windowsHide: true,
       });
