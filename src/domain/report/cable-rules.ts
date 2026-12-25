@@ -1,5 +1,4 @@
 import type { CableImportRow, CableType, ReportDraft } from './model';
-import { REPORT_FIELD_LIMITS } from './schema';
 
 const TEMPLATE_ASSETS: Readonly<Record<CableType, string>> = Object.freeze({
   'Cat 5e': 'assets/M138-DE46-OOB-Cat5e.pdf',
@@ -8,11 +7,16 @@ const TEMPLATE_ASSETS: Readonly<Record<CableType, string>> = Object.freeze({
   MPO: 'assets/M138-DE46-P-A-MPO.pdf',
 });
 
-const YELLOW_CAT5E_TYPE_PATTERN = /^cat\s*5e\s*\(\s*yellow\s*\)$/i;
+const YELLOW_CAT5E_TYPE_PATTERN =
+  /^(?:(?:rj45\s+)?cat\s*5e\s*(?:[\s_-]*\(\s*(?:yellow|黄|黄网)\s*\)|[\s_-]+(?:yellow|黄)|黄网线?)|(?:yellow|黄)\s*[-_]?\s*cat\s*5e|rj45\s*(?:[\s_-]*\(\s*(?:yellow|黄|黄网)\s*\)|[\s_-]+(?:yellow|黄)(?:\s+copper)?|黄网线?)|黄网线?)$/i;
 
 export function isYellowCat5eType(value: unknown): boolean {
-  const normalized = String(value ?? '').trim();
-  return normalized === '黄网' || YELLOW_CAT5E_TYPE_PATTERN.test(normalized);
+  const normalized = String(value ?? '')
+    .trim()
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/\s+/g, ' ');
+  return normalized.length > 0 && YELLOW_CAT5E_TYPE_PATTERN.test(normalized);
 }
 
 export function cableNumberFromCableLabel(
@@ -39,26 +43,30 @@ export function defaultLimitForCableType(cableType: CableType): string {
   return 'TIA - Cat 5e Channel';
 }
 
-function shortenVerticalCableLabel(cableNumber: string): string {
-  const label = cableNumber.replace(/^#/, '');
-  if (label.length <= REPORT_FIELD_LIMITS.cableLabel) return label;
+export type VerticalLabelFormat = 'full' | 'legacy';
 
-  // First remove the campus prefix, for example "NL235_".
+// Legacy rack/port abbreviations are independent of the current PDF capacity.
+const LEGACY_VERTICAL_LABEL_LENGTH = 13;
+
+function legacyVerticalLabel(label: string): string {
+  if (label.length <= LEGACY_VERTICAL_LABEL_LENGTH) return label;
   const withoutCampusPrefix = label.replace(/^[^_]+_/, '');
-  if (withoutCampusPrefix.length <= REPORT_FIELD_LIMITS.cableLabel) {
+  if (withoutCampusPrefix.length <= LEGACY_VERTICAL_LABEL_LENGTH) {
     return withoutCampusPrefix;
   }
-
-  // For two-digit-and-above ports, also remove the leading rack prefix such
-  // as "A0-1_", leaving the rack/port identifier intact.
   return withoutCampusPrefix.replace(/^[A-Za-z]+\d+-\d+_/, '');
 }
 
-export function buildCableLabel(row: CableImportRow, cableType: CableType): string {
+export function buildCableLabel(
+  row: CableImportRow,
+  cableType: CableType,
+  verticalLabelFormat: VerticalLabelFormat = 'legacy',
+): string {
   const cableNumber = row.cableNumber.trim();
 
   if (cableType === 'Cat 5e (Vertical Cabling)') {
-    return shortenVerticalCableLabel(cableNumber);
+    const label = cableNumber.replace(/^#/, '');
+    return verticalLabelFormat === 'full' ? label : legacyVerticalLabel(label);
   }
 
   if (cableType === 'MPO') {

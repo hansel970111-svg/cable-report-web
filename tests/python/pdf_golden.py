@@ -207,8 +207,12 @@ def load_cases(path: Path = CASES_PATH) -> list[GoldenCase]:
         _require(resolved_template.is_file(), f"case[{index}] approved template missing: {resolved_template}")
         _require(site == "M138-DE46", f"case[{index}] site must be M138-DE46")
         _require(_is_int(record_count) and record_count in (2, 49), f"case[{index}] record_count must be 2 or 49")
-        _require(_is_int(expected_pages) and expected_pages in (1, 2), f"case[{index}] expected_pages must be 1 or 2")
-        expected_pair = (2, 1) if name.endswith("-minimal") else (49, 2)
+        if kind in {"cat5e", "mpo"}:
+            _require(_is_int(expected_pages) and expected_pages in (2, 3), f"case[{index}] expected_pages must be 2 or 3 for {kind}")
+            expected_pair = (2, 2) if name.endswith("-minimal") else (49, 3)
+        else:
+            _require(_is_int(expected_pages) and expected_pages in (1, 2), f"case[{index}] expected_pages must be 1 or 2")
+            expected_pair = (2, 1) if name.endswith("-minimal") else (49, 2)
         _require((record_count, expected_pages) == expected_pair, f"case[{index}] count/page pair is invalid")
         _require(name == f"{kind}-{'minimal' if record_count == 2 else 'cross-page'}", f"case[{index}] name/kind mismatch")
 
@@ -313,7 +317,7 @@ def _expected_page_rows(case: GoldenCase) -> list[dict[str, object]]:
                 visible_length = _format_visible_number(record["length"])
                 visible_margin = _format_visible_number(
                     record["next_margin"],
-                    force_decimal=case.kind == "cat5e",
+                    force_decimal=False,
                 )
             limit_tokens = str(record["limit"]).split()
             date, time, period = str(record["date_time"]).split()
@@ -360,11 +364,13 @@ def expected_semantics(case: GoldenCase) -> dict[str, object]:
 def expected_critical_rois(case: GoldenCase) -> list[dict[str, object]]:
     x0, y0, x1, y1 = _RESULT_ICON_RECTS[case.kind]
     rois = []
-    for page_index in range(case.expected_pages):
+    standalone_summary = case.kind in {"cat5e", "mpo"}
+    data_page_count = case.expected_pages - 1 if standalone_summary else case.expected_pages
+    for page_index in range(data_page_count):
         capacity = (
-            _SUMMARY_ROWS_PER_PAGE[case.kind]
-            if page_index == case.expected_pages - 1
-            else _ROWS_PER_PAGE[case.kind]
+            _ROWS_PER_PAGE[case.kind]
+            if standalone_summary or page_index < data_page_count - 1
+            else _SUMMARY_ROWS_PER_PAGE[case.kind]
         )
         rois.append(
             {
@@ -444,7 +450,9 @@ def _summary_value_count(page: fitz.Page, header: str, value: str) -> int:
 def _validate_semantics(document: fitz.Document, case: GoldenCase, normalized_text: list[str]) -> None:
     semantics = expected_semantics(case)
     boundaries = semantics["page_boundaries"]
-    _require(len(boundaries) == document.page_count, f"semantic page boundary count mismatch for {case.name}")
+    standalone_summary = case.kind in {"cat5e", "mpo"}
+    expected_boundary_pages = document.page_count - 1 if standalone_summary else document.page_count
+    _require(len(boundaries) == expected_boundary_pages, f"semantic page boundary count mismatch for {case.name}")
 
     for page_expectation in semantics["pages"]:
         page_index = int(page_expectation["page_index"])
@@ -484,8 +492,6 @@ def _validate_semantics(document: fitz.Document, case: GoldenCase, normalized_te
             for field_name in ("length", "margin"):
                 x0, x1 = columns[field_name]
                 field_words = [word for word in row_words if x0 <= float(word[0]) <= x1]
-                if case.kind != "mpo":
-                    field_words = [word for word in field_words if float(word[1]) <= row_y - 1.0]
                 tokens = _overlay_tokens(field_words)
                 expected_value = str(row[field_name])
                 _require(
@@ -508,7 +514,7 @@ def _validate_semantics(document: fitz.Document, case: GoldenCase, normalized_te
                 [
                     word
                     for word in row_words
-                    if date_x0 <= float(word[0]) <= date_x1 and float(word[1]) <= row_y - 1.0
+                    if date_x0 <= float(word[0]) <= date_x1
                 ]
             )
             expected_date_tokens = list(row["date_tokens"])
@@ -537,12 +543,17 @@ def _validate_semantics(document: fitz.Document, case: GoldenCase, normalized_te
             ("limit", first["limit"]),
         ):
             _require(str(expected) in page_text, f"page {page_index + 1} missing semantic {label}: {expected}")
-        _require(f"Site: {case.site}" in page_text, f"page {page_index + 1} missing Site: {case.site}")
+        if page_index == 0:
+            _require(f"Site:  {case.site}" in page_text, f"page {page_index + 1} missing Site:  {case.site}")
+        else:
+            _require(f"Site:  {case.site}" not in page_text, f"page {page_index + 1} must not repeat Site header")
         if page_index < document.page_count - 1:
             _require(f"Page : {page_index + 1}" in page_text, f"page {page_index + 1} missing page footer")
 
     final_page = document[-1]
     final_text = normalized_text[-1]
+    if document.page_count > 1:
+        _require(f"Site:  {case.site}" not in final_text, "multi-page final page must not repeat top Site header")
     _require(f"Total for Site: {case.site}" in final_text, "final page missing site summary")
     _require("Total for Selected Reports" in final_text, "final page missing selected-report summary")
     _require(str(semantics["footer"]) in final_text, "final page missing signature footer")

@@ -1,7 +1,12 @@
 """CID lookup tables and PDF content-stream transformations."""
 
+import os
 import re
 import sys
+
+
+def _debug_enabled() -> bool:
+    return os.environ.get("CAREGE_PDF_DEBUG") == "1"
 
 import fitz
 
@@ -340,9 +345,11 @@ def replace_site_in_page_stream(page, site):
         cid_count = len(hex_str) // 4
         if cid_count == 9:
             is_cat5e = True
-            print(f"[DEBUG]  Cat5e  (tj1 CID : {cid_count})", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG]  Cat5e  (tj1 CID : {cid_count})", file=sys.stderr)
         else:
-            print(f"[DEBUG]  MPO  (tj1 CID : {cid_count})", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG]  MPO  (tj1 CID : {cid_count})", file=sys.stderr)
 
     # C2_0 ( CALIBRI_CID_MAP )
     # : C2_0 : 4, 6
@@ -761,7 +768,8 @@ def replace_site_in_page_stream(page, site):
         tj1_start = match.start()
         tj1_end = match.start() + len(original_tj)
         is_data_page_site = True
-        print("[DEBUG] Site placeholder detected", file=sys.stderr)
+        if _debug_enabled():
+            print("[DEBUG] Site placeholder detected", file=sys.stderr)
     else:
         return False
 
@@ -805,7 +813,8 @@ def replace_site_in_page_stream(page, site):
             data_page_cid_padded = ''.join(cid_list[:original_cid_count])
 
             new_tj = f"<{data_page_cid_padded}>Tj"
-            print("[DEBUG] Site placeholder updated", file=sys.stderr)
+            if _debug_enabled():
+                print("[DEBUG] Site placeholder updated", file=sys.stderr)
             stream_text = stream_text[:tj1_start] + new_tj + stream_text[tj1_end:]
 
             #  Site
@@ -834,7 +843,8 @@ def replace_site_in_page_stream(page, site):
                 other_cid_padded = ''.join(cid_list[:other_cid_count])
                 other_new_tj = f"<{other_cid_padded}>Tj"
 
-                print("[DEBUG] Additional Site placeholder updated", file=sys.stderr)
+                if _debug_enabled():
+                    print("[DEBUG] Additional Site placeholder updated", file=sys.stderr)
                 stream_text = stream_text[:other_start] + other_new_tj + stream_text[other_end:]
                 offset = other_start + len(other_new_tj)
 
@@ -880,7 +890,8 @@ def replace_site_in_page_stream(page, site):
         #  CID
         # tj2  C2_2 ()
         tj2_hex = ''.join(get_cid(c, CALIBRI_C2_2_CID_MAP) for c in tj2_text_parts)
-        print("[DEBUG] Site CID segments prepared", file=sys.stderr)
+        if _debug_enabled():
+            print("[DEBUG] Site CID segments prepared", file=sys.stderr)
         # tj3 :  C2_0,  C2_2
         def get_tj3_cid(char):
             if char == '-':
@@ -964,7 +975,8 @@ def replace_site_in_page_stream(page, site):
                     tj4_hex_new = tj4_hex + "0003" * space_count
             else:
                 tj4_hex_new = tj4_hex[:original_tj4_len]
-            print(f"[DEBUG] Site CID block resized to {original_tj4_len}", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Site CID block resized to {original_tj4_len}", file=sys.stderr)
             #
             tj4_start = cumulative_offset + tj4_block.start()
             tj4_end = cumulative_offset + tj4_block.end()
@@ -1268,7 +1280,8 @@ def replace_dates_times_with_text_drawing(page, records, start_idx):
                     color=(0, 0, 0)
                 )
             except Exception:
-                print("[DEBUG] Date fallback drawing failed", file=sys.stderr)
+                if _debug_enabled():
+                    print("[DEBUG] Date fallback drawing failed", file=sys.stderr)
 
         #
         if i < len(time_positions):
@@ -1284,7 +1297,8 @@ def replace_dates_times_with_text_drawing(page, records, start_idx):
                     color=(0, 0, 0)
                 )
             except Exception:
-                print("[DEBUG] Time fallback drawing failed", file=sys.stderr)
+                if _debug_enabled():
+                    print("[DEBUG] Time fallback drawing failed", file=sys.stderr)
 
     return len(records)
 
@@ -1313,7 +1327,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
     #
     contents = page.get_contents()
     if not contents:
-        print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
         return 0
 
     content_xref = contents[0]
@@ -1322,12 +1337,14 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
     # xref
     xref_len = doc.xref_length()
     if content_xref >= xref_len:
-        print(f"[DEBUG] replace_times_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_times_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
         return 0
 
     stream = doc.xref_stream(content_xref)
     if stream is None:
-        print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
         return 0
 
     stream_text = stream.decode('latin-1', errors='replace')
@@ -1348,11 +1365,14 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
     total_matches = len(matches1) + len(matches2)
 
     if total_matches == 0:
-        print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_times_in_page_stream: ", file=sys.stderr)
         return 0
 
-    print(f"[DEBUG] replace_times_in_page_stream:  {len(matches1)} TJ + {len(matches2)} Tj = {total_matches} ", file=sys.stderr)
-    print(f"[DEBUG] replace_times_in_page_stream: records={len(records)}, start_idx={start_idx}", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] replace_times_in_page_stream:  {len(matches1)} TJ + {len(matches2)} Tj = {total_matches} ", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] replace_times_in_page_stream: records={len(records)}, start_idx={start_idx}", file=sys.stderr)
 
     #
     all_replacements = []
@@ -1399,7 +1419,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
                         'pdf_row': 1,
                         'type': 'simple_date_tj'
                     })
-                    print("[DEBUG] First date placeholder updated", file=sys.stderr)
+                    if _debug_enabled():
+                        print("[DEBUG] First date placeholder updated", file=sys.stderr)
 
     # : TJPDF:
     # - 0(simpleTj[0])-> PDF1()
@@ -1421,7 +1442,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
     time_tj_pattern = r'\[<0003>(-[0-9.]+)<([0-9A-Fa-f]+)>-111\.875<([0-9A-Fa-f]{8})>\]TJ'
     time_tj_matches = list(re.finditer(time_tj_pattern, stream_text, re.IGNORECASE))
 
-    print(f"[DEBUG] Found {len(time_tj_matches)} time TJ patterns", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] Found {len(time_tj_matches)} time TJ patterns", file=sys.stderr)
 
     #
     # 对于每个时间 TJ 模式 (除了第一个)，找到它之后的日期 Tj
@@ -1475,7 +1497,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
                 'pdf_row': i + 1,
                 'type': 'simple_date_tj_rowN'
             })
-            print(f"[DEBUG] Row {i + 1} date placeholder updated", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Row {i + 1} date placeholder updated", file=sys.stderr)
 
     for i, match in enumerate(matches1):
         # MPO/Cat5e keep row 1 in a simple Tj and stdTJ[0] starts at row 2.
@@ -1517,7 +1540,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
             'rec_idx': rec_idx,
             'pdf_row': i + 2
         })
-        print(f"[DEBUG] stdTJ[{i}] time placeholder updated", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] stdTJ[{i}] time placeholder updated", file=sys.stderr)
 
     #  simpleTj[0] (PDF1, record[0])
     # :  Tj  TJ
@@ -1558,7 +1582,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
                         'rec_idx': rec_idx,
                         'pdf_row': 1
                     })
-                    print("[DEBUG] First-row time placeholder updated", file=sys.stderr)
+                    if _debug_enabled():
+                        print("[DEBUG] First-row time placeholder updated", file=sys.stderr)
 
     #  simpleTj[1] (PDF48, record[47])
     # :  Tj  TJ
@@ -1605,7 +1630,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
                         'rec_idx': rec_idx,
                         'pdf_row': 48
                     })
-                    print("[DEBUG] Final-row time placeholder updated", file=sys.stderr)
+                    if _debug_enabled():
+                        print("[DEBUG] Final-row time placeholder updated", file=sys.stderr)
 
     #
     all_replacements.sort(key=lambda x: x['pos'], reverse=True)
@@ -1618,7 +1644,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
         new_len = len(new_content)
         length_diff = new_len - old_len
 
-        print(f"[DEBUG] : PDF{rep['pdf_row']}, pos={old_pos}, old_len={old_len}, new_len={new_len}, diff={length_diff}", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] : PDF{rep['pdf_row']}, pos={old_pos}, old_len={old_len}, new_len={new_len}, diff={length_diff}", file=sys.stderr)
 
         #
         for other in all_replacements:
@@ -1627,7 +1654,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
 
         # ( stream )
         stream_text = stream_text[:old_pos] + new_content + stream_text[old_pos + old_len:]
-        print(f"[DEBUG] : PDF{rep['pdf_row']}, ={rep['pos']}", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] : PDF{rep['pdf_row']}, ={rep['pos']}", file=sys.stderr)
 
     processed = len(all_replacements)
 
@@ -1637,7 +1665,8 @@ def replace_times_in_page_stream(page, records, start_idx, std_tj_record_offset=
         doc.update_stream(content_xref, new_stream)
         # :  clean_contents(),  ToUnicode
         # page.clean_contents()
-        print(f"[DEBUG] replace_times_in_page_stream:  {processed} ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_times_in_page_stream:  {processed} ", file=sys.stderr)
 
     return processed
 
@@ -1649,7 +1678,8 @@ def _fix_missing_glyphs_in_font(doc):
     Problem: QTEATX+Calibri's FontFile2 is missing glyph data for digits 4,5,7,8,9.
     Solution: Find another font with complete glyphs and use it directly instead of QTEATX.
     """
-    print("[DEBUG] _fix_missing_glyphs_in_font: Starting font glyph fix", file=sys.stderr)
+    if _debug_enabled():
+        print("[DEBUG] _fix_missing_glyphs_in_font: Starting font glyph fix", file=sys.stderr)
 
     import zlib
     import struct
@@ -1798,20 +1828,24 @@ def _fix_missing_glyphs_in_font(doc):
                 fonts_with_glyphs.append((ff_xref, font_data, fd_xref))
 
     if not fonts_to_fix:
-        print("[DEBUG] No fonts to fix", file=sys.stderr)
+        if _debug_enabled():
+            print("[DEBUG] No fonts to fix", file=sys.stderr)
         return True
 
     if not fonts_with_glyphs:
-        print("[DEBUG] No fonts with complete glyphs found", file=sys.stderr)
+        if _debug_enabled():
+            print("[DEBUG] No fonts with complete glyphs found", file=sys.stderr)
         return False
 
     # Use the first font with complete glyphs as donor
     donor_ff_xref, donor_data, donor_fd_xref = fonts_with_glyphs[0]
-    print(f"[DEBUG] Donor font: FontFile2 xref={donor_ff_xref}, fd_xref={donor_fd_xref}", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] Donor font: FontFile2 xref={donor_ff_xref}, fd_xref={donor_fd_xref}", file=sys.stderr)
 
     # For each font to fix, update its FontDescriptor to point to donor FontFile2
     for page_num, font_xref, font_name, c2_name, old_ff_xref, fd_xref in fonts_to_fix:
-        print(f"[DEBUG] Fixing {font_name} ({c2_name}): fd_xref={fd_xref}, old_ff_xref={old_ff_xref}", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] Fixing {font_name} ({c2_name}): fd_xref={fd_xref}, old_ff_xref={old_ff_xref}", file=sys.stderr)
 
         try:
             # Get FontDescriptor object
@@ -1827,15 +1861,19 @@ def _fix_missing_glyphs_in_font(doc):
 
             if new_fd_obj != fd_obj:
                 doc.update_object(fd_xref, new_fd_obj)
-                print(f"[DEBUG] Updated FontDescriptor {fd_xref} to point to donor FontFile2", file=sys.stderr)
+                if _debug_enabled():
+                    print(f"[DEBUG] Updated FontDescriptor {fd_xref} to point to donor FontFile2", file=sys.stderr)
             else:
-                print(f"[DEBUG] FontDescriptor not changed", file=sys.stderr)
+                if _debug_enabled():
+                    print(f"[DEBUG] FontDescriptor not changed", file=sys.stderr)
 
         except Exception:
-            print("[DEBUG] Font update failed", file=sys.stderr)
+            if _debug_enabled():
+                print("[DEBUG] Font update failed", file=sys.stderr)
             return False
 
-    print("[DEBUG] Font glyph fix completed successfully", file=sys.stderr)
+    if _debug_enabled():
+        print("[DEBUG] Font glyph fix completed successfully", file=sys.stderr)
     return True
 
 
@@ -1871,9 +1909,11 @@ def _fix_lc_template_date(template_doc):
                 replaced += stream_text.count(corrupt_tj)
 
         if replaced:
-            print(f"[DEBUG] Fixed {replaced} corrupted LC date placeholder(s)", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Fixed {replaced} corrupted LC date placeholder(s)", file=sys.stderr)
     except Exception:
-        print("[DEBUG] LC date placeholder repair failed", file=sys.stderr)
+        if _debug_enabled():
+            print("[DEBUG] LC date placeholder repair failed", file=sys.stderr)
         pass
 
 
@@ -1967,7 +2007,8 @@ def _fix_f2_cmap_for_dates(doc):
             new_cmap = tu_text[:insert_pos] + additions + tu_text[insert_pos:]
             doc.update_stream(tu_xref, new_cmap.encode('latin-1'))
             fixed_tu_xrefs.add(tu_xref)
-            print(f"[DEBUG] Fixed {font_name} CMap (tu_xref={tu_xref}) for dates - added {len(missing_mappings)} mappings", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Fixed {font_name} CMap (tu_xref={tu_xref}) for dates - added {len(missing_mappings)} mappings", file=sys.stderr)
 
 
 def _get_date_positions_before_redaction(page):
@@ -2340,7 +2381,8 @@ def replace_dates_in_tj_format(page, records, start_idx):
         if not matches:
             continue
 
-        print(f"[DEBUG] Page {page_num}: Found {len(matches)} TJ/Tj date patterns", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] Page {page_num}: Found {len(matches)} TJ/Tj date patterns", file=sys.stderr)
 
         processed = 0
 
@@ -2423,15 +2465,18 @@ def replace_dates_in_tj_format(page, records, start_idx):
 
             stream_bytes[start_pos:end_pos] = new_bytes
             processed += 1
-            print(f"[DEBUG] Date placeholder {i} updated", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Date placeholder {i} updated", file=sys.stderr)
 
         if processed > 0:
             try:
                 page.parent.update_stream(content_xref, bytes(stream_bytes))
                 total_processed += processed
-                print(f"[DEBUG] Updated {processed} Tj date patterns on page {page_num}", file=sys.stderr)
+                if _debug_enabled():
+                    print(f"[DEBUG] Updated {processed} Tj date patterns on page {page_num}", file=sys.stderr)
             except Exception:
-                print("[DEBUG] Date stream update failed", file=sys.stderr)
+                if _debug_enabled():
+                    print("[DEBUG] Date stream update failed", file=sys.stderr)
 
     return total_processed
 
@@ -2588,7 +2633,8 @@ def replace_cable_labels_in_page_stream(page, records, start_idx):
     #
     contents = page.get_contents()
     if not contents:
-        print(f"[DEBUG] replace_cable_labels_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_cable_labels_in_page_stream: ", file=sys.stderr)
         return 0
 
     content_xref = contents[0]
@@ -2597,12 +2643,14 @@ def replace_cable_labels_in_page_stream(page, records, start_idx):
     # xref
     xref_len = doc.xref_length()
     if content_xref >= xref_len:
-        print(f"[DEBUG] replace_cable_labels_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_cable_labels_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
         return 0
 
     stream = doc.xref_stream(content_xref)
     if stream is None:
-        print(f"[DEBUG] replace_cable_labels_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_cable_labels_in_page_stream: ", file=sys.stderr)
         return 0
 
     stream_bytes = bytearray(stream)
@@ -2615,16 +2663,21 @@ def replace_cable_labels_in_page_stream(page, records, start_idx):
     # :  +  >Tj
     cable_pattern = re.compile(r'<03B7[0-9A-Fa-f]+>Tj', re.IGNORECASE)
 
-    print(f"[DEBUG] Cable Label: stream_text={len(stream_text)}", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] Cable Label: stream_text={len(stream_text)}", file=sys.stderr)
     matches = list(re.finditer(cable_pattern, stream_text))
-    print(f"[DEBUG] Cable Label:  {len(matches)} ", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] Cable Label:  {len(matches)} ", file=sys.stderr)
 
     if not matches:
-        print(f"[DEBUG] replace_cable_labels_in_page_stream:  Cable Label ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_cable_labels_in_page_stream:  Cable Label ", file=sys.stderr)
         return 0
 
-    print(f"[DEBUG] replace_cable_labels_in_page_stream:  {len(matches)}  Cable Label ", file=sys.stderr)
-    print(f"[DEBUG] replace_cable_labels_in_page_stream: records={len(records)}, start_idx={start_idx}", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] replace_cable_labels_in_page_stream:  {len(matches)}  Cable Label ", file=sys.stderr)
+    if _debug_enabled():
+        print(f"[DEBUG] replace_cable_labels_in_page_stream: records={len(records)}, start_idx={start_idx}", file=sys.stderr)
 
     # : PDF
     # matches[i]  PDF  i+1 ()
@@ -2672,7 +2725,8 @@ def replace_cable_labels_in_page_stream(page, records, start_idx):
         #  matches
 
         processed += 1
-        print(f"[DEBUG] Cable Label row {processed} updated", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] Cable Label row {processed} updated", file=sys.stderr)
 
     #
     if processed > 0:
@@ -2680,7 +2734,8 @@ def replace_cable_labels_in_page_stream(page, records, start_idx):
         doc.update_stream(content_xref, new_stream)
         # :  clean_contents(),  ToUnicode
         # page.clean_contents()
-        print(f"[DEBUG] replace_cable_labels_in_page_stream:  {processed} ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_cable_labels_in_page_stream:  {processed} ", file=sys.stderr)
 
     return processed
 
@@ -2706,7 +2761,8 @@ def replace_limits_in_page_stream(page, records, start_idx, is_mpo_template=True
     #
     contents = page.get_contents()
     if not contents:
-        print(f"[DEBUG] replace_limits_in_page_stream: ", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_limits_in_page_stream: ", file=sys.stderr)
         return 0
 
     doc = page.parent
@@ -2732,7 +2788,8 @@ def replace_limits_in_page_stream(page, records, start_idx, is_mpo_template=True
 
         xref_len = doc.xref_length()
         if content_xref >= xref_len:
-            print(f"[DEBUG] replace_limits_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] replace_limits_in_page_stream: xref (xref={content_xref}, xref_length={xref_len})", file=sys.stderr)
             continue
 
         stream = doc.xref_stream(content_xref)
@@ -2754,10 +2811,11 @@ def replace_limits_in_page_stream(page, records, start_idx, is_mpo_template=True
         if not matches:
             continue
 
-        print(
-            f"[DEBUG] replace_limits_in_page_stream: xref={content_xref}, matches={len(matches)}, MPO={is_mpo_template}",
-            file=sys.stderr
-        )
+        if _debug_enabled():
+            print(
+                f"[DEBUG] replace_limits_in_page_stream: xref={content_xref}, matches={len(matches)}, MPO={is_mpo_template}",
+                file=sys.stderr
+            )
 
         stream_processed = 0
         for match in matches:
@@ -2779,18 +2837,21 @@ def replace_limits_in_page_stream(page, records, start_idx, is_mpo_template=True
             replacement = old_match_text[:tj_start] + new_tj
             stream_bytes[match.start():match.end()] = replacement
 
-            print(f"[DEBUG] Limit row {processed + 1} updated", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] Limit row {processed + 1} updated", file=sys.stderr)
             processed += 1
             stream_processed += 1
 
         if stream_processed > 0:
             doc.update_stream(content_xref, bytes(stream_bytes))
-            print(f"[DEBUG] replace_limits_in_page_stream: updated {stream_processed} in xref={content_xref}", file=sys.stderr)
+            if _debug_enabled():
+                print(f"[DEBUG] replace_limits_in_page_stream: updated {stream_processed} in xref={content_xref}", file=sys.stderr)
 
         if processed >= len(records):
             break
 
     if processed == 0:
-        print(f"[DEBUG] replace_limits_in_page_stream:  Limit  (MPO={is_mpo_template})", file=sys.stderr)
+        if _debug_enabled():
+            print(f"[DEBUG] replace_limits_in_page_stream:  Limit  (MPO={is_mpo_template})", file=sys.stderr)
 
     return processed

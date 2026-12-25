@@ -90,6 +90,16 @@ function forcePdfExtension(filePath) {
   return /\.pdf$/i.test(value) ? value : `${value}.pdf`;
 }
 
+async function defaultPathExists(filePath) {
+  try {
+    await fs.lstat(filePath);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 async function savePdfAtomically(
   dependencies,
   request,
@@ -118,6 +128,18 @@ async function savePdfAtomically(
     if (!dialogResult?.filePath) return errorResult('SAVE_FAILED');
 
     const finalPath = forcePdfExtension(dialogResult.filePath);
+    if (finalPath !== dialogResult.filePath) {
+      const checkExists = dependencies.pathExists || defaultPathExists;
+      const targetExists = await checkExists(finalPath);
+      if (targetExists) {
+        if (typeof dependencies.confirmOverwrite !== 'function') {
+          return errorResult('SAVE_FAILED');
+        }
+        const confirmed = await dependencies.confirmOverwrite(finalPath);
+        if (!confirmed) return { status: 'cancelled' };
+      }
+    }
+
     const uuid = (dependencies.randomUUID || nodeRandomUUID)();
     temporaryPath = `${finalPath}.${uuid}.tmp`;
     cleanupTemporary = true;

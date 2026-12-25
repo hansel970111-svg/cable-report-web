@@ -407,7 +407,7 @@ def test_real_editor_entrypoints_emit_one_safe_result_line(entrypoint, tmp_path)
     assert _decode_single_result(completed.stdout) == {
         "ok": True,
         "output": "report.pdf",
-        "pages": 1,
+        "pages": 2,
         "records": 1,
     }
     assert "SECRET-SITE" not in completed.stderr
@@ -446,3 +446,85 @@ def test_real_editor_entrypoints_propagate_a_stable_failure_exit(entrypoint, tmp
         "message": "请求数据无效",
     }
     assert str(tmp_path) not in completed.stderr
+
+
+def test_sanitized_log_stream_redacts_many_records_in_linear_time():
+    import time
+    from pdf_engine.cli import _SanitizedLogStream
+
+    record_count = 2000
+    request = {
+        "site": "SECRET-SITE-99",
+        "records": [
+            {
+                "id": f"rec-id-{i:04d}",
+                "cable_label": f"SECRET-LABEL-{i:04d}",
+                "cable_number": f"NUM-{i:04d}",
+                "date_time": f"15-05-2026 09:{(i // 60) % 60:02d}:{i % 60:02d} AM",
+            }
+            for i in range(record_count)
+        ],
+    }
+    output = StringIO()
+    stream = _SanitizedLogStream(
+        output,
+        ("/private/template.pdf", "/private/out.pdf"),
+        sensitive_source=request,
+    )
+
+    started = time.perf_counter()
+    for i in range(record_count):
+        stream.write(f"diagnostic line {i}: SECRET-LABEL-{i:04d} ok\n")
+    stream.write("benign diagnostic line without secrets\n")
+    stream.flush()
+    elapsed = time.perf_counter() - started
+
+    rendered = output.getvalue()
+    assert "SECRET-LABEL-" not in rendered
+    assert "SECRET-SITE-99" not in rendered
+    assert "[REDACTED]" in rendered
+    assert "benign diagnostic line without secrets\n" in rendered
+    assert elapsed < 2.0, f"sanitization took too long ({elapsed:.2f}s); expected linear time"
+
+
+def test_real_editor_emits_no_debug_noise_by_default(tmp_path):
+    template = ROOT / "assets/M138-DE46-P-A-MPO.pdf"
+    output_path = tmp_path / "quiet.pdf"
+    request_path = tmp_path / "request.json"
+    request_path.write_text(
+        json.dumps(
+            {
+                "site": "DE46-M140",
+                "records": [
+                    {
+                        "id": "mpo-1",
+                        "cable_label": "#M001",
+                        "cable_number": "M001",
+                        "limit": "200GBASE-SR10",
+                        "result": "PASS",
+                        "length": 15.0,
+                        "next_margin": 10.0,
+                        "date_time": "15-05-2026 09:00:00 AM",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/pdf_worker.py"),
+            "editor",
+            str(template),
+            str(output_path),
+            str(request_path),
+        ],
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""

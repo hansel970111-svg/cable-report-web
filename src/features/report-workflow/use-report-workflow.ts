@@ -9,7 +9,12 @@ import {
 } from 'react';
 
 import { cableNumberFromCableLabel } from '@/domain/report/cable-rules';
-import type { CableType, ReportDraft } from '@/domain/report/model';
+import { normalizeImportedDateTime } from '@/domain/report/date-time';
+import type {
+  CableRecordTimeAnchor,
+  CableType,
+  ReportDraft,
+} from '@/domain/report/model';
 import {
   defaultRecordIdFactory,
   mapImportedRows,
@@ -19,7 +24,11 @@ import {
   mathRandomSource,
   type RandomSource,
 } from '@/domain/report/random-source';
-import { generateWorkingTimes } from '@/domain/report/time-sequence';
+import {
+  defaultStartingDateTime,
+  generateWorkingTimes,
+} from '@/domain/report/time-sequence';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 import type { WorkflowAction, WorkflowModel, WorkflowSelection } from './model';
 import {
   createInitialWorkflowModel,
@@ -39,6 +48,8 @@ export type UseReportWorkflowOptions = {
   createOperationId?: (kind: OperationKind) => string;
 };
 
+export type BulkLengthMode = 'exact' | 'jitter';
+
 export type ReportWorkflow = {
   model: WorkflowModel;
   state: WorkflowModel['state'];
@@ -47,9 +58,22 @@ export type ReportWorkflow = {
   generationBlockReason: string | null;
   selectFile(file: File | null): void;
   selectCableType(cableType: CableType): void;
+  setIncludeHiddenSheets(include: boolean): void;
   changeSite(site: string): void;
   changeStartingDateTime(value: string): void;
-  applyCableLabels(values: ReadonlyMap<string, string>): void;
+  resequenceAllDateTimes(): void;
+  updateRecordDateTime(id: string, value: string): void;
+  applyCableLabels(
+    values: ReadonlyMap<string, string>,
+    deletedIds?: ReadonlySet<string>,
+    lengths?: ReadonlyMap<string, number>,
+  ): void;
+  updateRecordLength(id: string, metres: number, mode?: BulkLengthMode): void;
+  applyBulkLength(
+    targetIds: ReadonlySet<string>,
+    metres: number,
+    mode: BulkLengthMode,
+  ): number;
   deleteRecord(id: string): void;
   importSelected(): Promise<void>;
   generateAndSave(): Promise<void>;
@@ -83,16 +107,10 @@ type GeneratedPdfCache = {
 };
 
 type PublicFailure = {
+  integrity?: ImportIntegrity;
   message: string;
   retryable: boolean;
 };
-
-function defaultStartingDateTime(): string {
-  const now = new Date();
-  const day = String(now.getDate()).padStart(2, '0');
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  return `${day}-${month}-${now.getFullYear()} 09:00:00 AM`;
-}
 
 function initialSelection(
   override: Partial<WorkflowSelection> | undefined,
@@ -102,6 +120,7 @@ function initialSelection(
     cableType: override?.cableType ?? 'Cat 5e',
     site: override?.site ?? '',
     startingDateTime: override?.startingDateTime ?? defaultStartingDateTime(),
+    includeHiddenSheets: override?.includeHiddenSheets ?? false,
   };
 }
 
@@ -118,12 +137,13 @@ function publicFailure(
   defaultRetryable = true,
 ): PublicFailure {
   if (typeof error === 'object' && error !== null) {
-    const candidate = error as { message?: unknown; retryable?: unknown };
+    const candidate = error as Partial<PublicFailure>;
     if (typeof candidate.message === 'string'
         && candidate.message.trim().length > 0
         && typeof candidate.retryable === 'boolean') {
       return {
         message: candidate.message,
+        integrity: candidate.integrity,
         retryable: candidate.retryable,
       };
     }
@@ -180,7 +200,6 @@ export function useReportWorkflow(
     () => createInitialWorkflowModel(initialSelection(options.initialSelection)),
   );
   const modelRef = useRef(model);
-  modelRef.current = model;
 
   const mountedRef = useRef(true);
   const servicesRef = useRef(options.services);
@@ -188,10 +207,22 @@ export function useReportWorkflow(
   const idFactoryRef = useRef(options.idFactory ?? defaultRecordIdFactory);
   const createOperationIdRef = useRef(options.createOperationId);
   const operationSequenceRef = useRef(0);
-  servicesRef.current = options.services;
-  randomRef.current = options.random ?? mathRandomSource;
-  idFactoryRef.current = options.idFactory ?? defaultRecordIdFactory;
-  createOperationIdRef.current = options.createOperationId;
+
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
+
+  useEffect(() => {
+    servicesRef.current = options.services;
+    randomRef.current = options.random ?? mathRandomSource;
+    idFactoryRef.current = options.idFactory ?? defaultRecordIdFactory;
+    createOperationIdRef.current = options.createOperationId;
+  }, [
+    options.services,
+    options.random,
+    options.idFactory,
+    options.createOperationId,
+  ]);
 
   const importOperationRef = useRef<ImportOperation | null>(null);
   const generateOperationRef = useRef<GenerateOperation | null>(null);
@@ -371,11 +402,18 @@ export function useReportWorkflow(
     const random = randomRef.current;
     const idFactory = idFactoryRef.current;
     try {
-      const result = await services.importExcel(
-        selection.file,
-        selection.cableType,
-        operation.controller.signal,
-      );
+      const result = selection.includeHiddenSheets
+        ? await services.importExcel(
+            selection.file,
+            selection.cableType,
+            operation.controller.signal,
+            { includeHiddenSheets: true },
+          )
+        : await services.importExcel(
+            selection.file,
+            selection.cableType,
+            operation.controller.signal,
+          );
       if (!isOwnedImport(
         mountedRef.current,
         importOperationRef.current,
@@ -383,6 +421,7 @@ export function useReportWorkflow(
       )) return;
 
       const records = mapImportedRows(result.rows, {
+        verticalLabelFormat: 'full',
         cableType: selection.cableType,
         startingDateTime: selection.startingDateTime,
         random,
@@ -396,6 +435,8 @@ export function useReportWorkflow(
 
       dispatch({
         type: 'import/succeeded',
+        integrity: result.metadata.integrity,
+        lengthWarnings: result.metadata.lengthWarnings,
         requestId,
         revision: operation.revision,
         draft: {
@@ -423,6 +464,7 @@ export function useReportWorkflow(
       const failure = publicFailure(error, 'Excel 导入失败，请重试。');
       dispatch({
         type: 'import/failed',
+        integrity: failure.integrity,
         requestId,
         revision: operation.revision,
         message: failure.message,
@@ -547,6 +589,12 @@ export function useReportWorkflow(
     dispatch({ type: 'selection/changed', patch: { cableType } });
   }, [dispatch, invalidateForMutation]);
 
+  const setIncludeHiddenSheets = useCallback((include: boolean) => {
+    if (Boolean(modelRef.current.selection.includeHiddenSheets) === include) return;
+    invalidateForMutation();
+    dispatch({ type: 'selection/changed', patch: { includeHiddenSheets: include } });
+  }, [dispatch, invalidateForMutation]);
+
   const changeSite = useCallback((site: string) => {
     if (modelRef.current.selection.site === site) return;
     invalidateForMutation();
@@ -558,44 +606,190 @@ export function useReportWorkflow(
     if (current.selection.startingDateTime === value) return;
     const source = editableDraft(current);
     let dateTimes: readonly string[] = [];
+    let timeAnchors: readonly (CableRecordTimeAnchor | undefined)[] | undefined;
     if (source !== null) {
-      const generated = generateWorkingTimes(
-        value,
-        source.records.length,
-        randomRef.current,
-      );
-      dateTimes = generated.length === source.records.length
-        ? generated
-        : source.records.map(() => value);
+      const isPreservedSource = (sourceKind?: string) =>
+        sourceKind === 'imported' || sourceKind === 'imported-invalid';
+      const generatedCount = source.records.filter(
+        record => !isPreservedSource(record.timeSource),
+      ).length;
+      const generated = generatedCount > 0
+        ? generateWorkingTimes(value, generatedCount, randomRef.current)
+        : [];
+      let generatedCursor = 0;
+      const anchors: (CableRecordTimeAnchor | undefined)[] = [];
+      dateTimes = source.records.map(record => {
+        if (isPreservedSource(record.timeSource)) {
+          anchors.push(undefined);
+          return record.dateTime;
+        }
+        const anchorIndex = generatedCursor;
+        const nextTime = generated[generatedCursor++];
+        anchors.push(anchorIndex === 0 ? 'specified-start' : 'scheduled');
+        return nextTime ?? value;
+      });
+      timeAnchors = anchors;
     }
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
-      change: { kind: 'starting-date-time', value, dateTimes },
+      change: { kind: 'starting-date-time', value, dateTimes, timeAnchors },
     });
   }, [dispatch, invalidateForMutation]);
 
-  const applyCableLabels = useCallback((values: ReadonlyMap<string, string>) => {
-    const source = editableDraft(modelRef.current);
-    if (source === null || values.size === 0) return;
-    const normalizedValues = new Map<string, string>();
-    values.forEach((value, id) => normalizedValues.set(id, value.trim()));
-    const changes = source.records.some(record => {
-      const value = normalizedValues.get(record.id);
-      return value !== undefined
-        && (record.cableLabel !== value
-          || record.cableNumber !== cableNumberFromCableLabel(
-            value,
-            source.cableType,
-          ));
-    });
-    if (!changes) return;
+  const resequenceAllDateTimes = useCallback(() => {
+    const current = modelRef.current;
+    const source = editableDraft(current);
+    if (source === null || source.records.length === 0) return;
+    const value = current.selection.startingDateTime;
+    const generated = generateWorkingTimes(
+      value,
+      source.records.length,
+      randomRef.current,
+    );
+    const dateTimes = generated.length === source.records.length
+      ? generated
+      : source.records.map(() => value);
+    const timeAnchors: CableRecordTimeAnchor[] = source.records.map((_, index) => (
+      index === 0 ? 'specified-start' : 'scheduled'
+    ));
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
-      change: { kind: 'cable-labels', values: normalizedValues },
+      change: {
+        kind: 'starting-date-time',
+        value,
+        dateTimes,
+        timeAnchors,
+        markAllGenerated: true,
+      },
     });
   }, [dispatch, invalidateForMutation]);
+
+  const updateRecordDateTime = useCallback((id: string, value: string) => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || !source.records.some(record => record.id === id)) return;
+    const normalized = normalizeImportedDateTime(value);
+    if (normalized === null) return;
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: { kind: 'date-time', id, value: normalized },
+    });
+  }, [dispatch, invalidateForMutation]);
+
+  const applyCableLabels = useCallback((
+    values: ReadonlyMap<string, string>,
+    deletedIds?: ReadonlySet<string>,
+    lengths?: ReadonlyMap<string, number>,
+  ) => {
+    const source = editableDraft(modelRef.current);
+    const pendingDeletes = deletedIds && deletedIds.size > 0
+      ? new Set(deletedIds)
+      : undefined;
+    const validLengths = lengths && lengths.size > 0
+      ? new Map(lengths)
+      : undefined;
+    if (source === null || (values.size === 0 && !pendingDeletes && !validLengths)) return;
+    const normalizedValues = new Map<string, string>();
+    values.forEach((value, id) => normalizedValues.set(id, value.trim()));
+    let hasChanges = false;
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      if (pendingDeletes?.has(record.id)) {
+        hasChanges = true;
+        break;
+      }
+      const value = normalizedValues.get(record.id);
+      if (value !== undefined
+          && (record.cableLabel !== value
+            || record.cableNumber !== cableNumberFromCableLabel(
+              value,
+              source.cableType,
+            ))) {
+        hasChanges = true;
+        break;
+      }
+      const nextLength = validLengths?.get(record.id);
+      if (nextLength !== undefined
+          && (record.length !== nextLength || record.lengthIssue !== undefined)) {
+        hasChanges = true;
+        break;
+      }
+    }
+    if (!hasChanges) return;
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'cable-labels',
+        values: normalizedValues,
+        lengths: validLengths,
+        deletedIds: pendingDeletes,
+      },
+    });
+  }, [dispatch, invalidateForMutation]);
+
+  const computeAssignedLength = useCallback((
+    metres: number,
+    mode: BulkLengthMode,
+  ): number => {
+    if (mode === 'jitter') {
+      const jittered = metres * (0.97 + randomRef.current.next() * 0.06);
+      return Math.max(0.1, Number(jittered.toFixed(1)));
+    }
+    return Math.max(0.1, Number(metres.toFixed(1)));
+  }, []);
+
+  const updateRecordLength = useCallback((
+    id: string,
+    metres: number,
+    mode: BulkLengthMode = 'exact',
+  ) => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || !Number.isFinite(metres) || metres <= 0) return;
+    if (!source.records.some(record => record.id === id)) return;
+    const assigned = computeAssignedLength(metres, mode);
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'lengths',
+        values: new Map([[id, assigned]]),
+      },
+    });
+  }, [computeAssignedLength, dispatch, invalidateForMutation]);
+
+  const applyBulkLength = useCallback((
+    targetIds: ReadonlySet<string>,
+    metres: number,
+    mode: BulkLengthMode,
+  ): number => {
+    const source = editableDraft(modelRef.current);
+    if (source === null || targetIds.size === 0 || !Number.isFinite(metres) || metres <= 0) {
+      return 0;
+    }
+    const values = new Map<string, number>();
+    for (const record of source.records) {
+      if (!targetIds.has(record.id)) continue;
+      values.set(record.id, computeAssignedLength(metres, mode));
+    }
+    if (values.size === 0) return 0;
+    const baseDisplay = Math.max(0.1, Number(metres.toFixed(1))).toFixed(1);
+    const announcement = mode === 'jitter'
+      ? `已将 ${values.size} 条记录长度设为约 ${baseDisplay} m（±3% 模拟浮动）。`
+      : `已将 ${values.size} 条记录长度设为 ${baseDisplay} m（精确值）。`;
+    invalidateForMutation();
+    dispatch({
+      type: 'draft/changed',
+      change: {
+        kind: 'lengths',
+        values,
+        announcement,
+      },
+    });
+    return values.size;
+  }, [computeAssignedLength, dispatch, invalidateForMutation]);
 
   const deleteRecord = useCallback((id: string) => {
     const source = editableDraft(modelRef.current);
@@ -694,9 +888,14 @@ export function useReportWorkflow(
     generationBlockReason: generationEligibility.reason,
     selectFile,
     selectCableType,
+    setIncludeHiddenSheets,
     changeSite,
     changeStartingDateTime,
+    resequenceAllDateTimes,
+    updateRecordDateTime,
     applyCableLabels,
+    updateRecordLength,
+    applyBulkLength,
     deleteRecord,
     importSelected: startImport,
     generateAndSave,

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -50,10 +51,122 @@ def _collect_sensitive_values(value: object, target: set[str]) -> None:
             _collect_sensitive_values(nested, target)
 
 
+_MAX_AUTOMATON_PATTERN_LEN = 256
+
+
+class _AhoCorasickRedactor:
+    """Linear-time multi-pattern substring redactor."""
+
+    def __init__(self, patterns: Iterable[str]):
+        self._children: list[dict[str, int]] = [{}]
+        self._fail: list[int] = [0]
+        self._max_len: list[int] = [0]
+        self._long_patterns: list[str] = []
+
+        for pattern in patterns:
+            if not pattern:
+                continue
+            if len(pattern) > _MAX_AUTOMATON_PATTERN_LEN:
+                self._long_patterns.append(pattern)
+                continue
+            node = 0
+            for ch in pattern:
+                nxt = self._children[node].get(ch)
+                if nxt is None:
+                    nxt = len(self._children)
+                    self._children[node][ch] = nxt
+                    self._children.append({})
+                    self._fail.append(0)
+                    self._max_len.append(0)
+                node = nxt
+            if len(pattern) > self._max_len[node]:
+                self._max_len[node] = len(pattern)
+
+        self._long_patterns.sort(key=len, reverse=True)
+        self._min_long_len = (
+            len(self._long_patterns[-1]) if self._long_patterns else 0
+        )
+
+        queue: deque[int] = deque()
+        for child in self._children[0].values():
+            queue.append(child)
+        while queue:
+            state = queue.popleft()
+            fail_state = self._fail[state]
+            for ch, child in self._children[state].items():
+                fallback = fail_state
+                while fallback and ch not in self._children[fallback]:
+                    fallback = self._fail[fallback]
+                target = self._children[fallback].get(ch, 0)
+                self._fail[child] = target
+                if self._max_len[target] > self._max_len[child]:
+                    self._max_len[child] = self._max_len[target]
+                queue.append(child)
+
+        self._has_short_patterns = bool(self._children[0])
+
+    def redact(self, text: str) -> str:
+        sanitized = text
+        if self._long_patterns and len(sanitized) >= self._min_long_len:
+            for pattern in self._long_patterns:
+                if len(sanitized) < len(pattern):
+                    continue
+                if pattern in sanitized:
+                    sanitized = sanitized.replace(pattern, "[REDACTED]")
+
+        if not self._has_short_patterns or not sanitized:
+            return sanitized
+
+        children = self._children
+        fail = self._fail
+        max_len = self._max_len
+        state = 0
+        intervals: list[tuple[int, int]] = []
+        for idx, ch in enumerate(sanitized):
+            while state and ch not in children[state]:
+                state = fail[state]
+            state = children[state].get(ch, 0)
+            match_len = max_len[state]
+            if match_len:
+                intervals.append((idx - match_len + 1, idx + 1))
+
+        if not intervals:
+            return sanitized
+
+        intervals.sort()
+        merged: list[tuple[int, int]] = []
+        cur_start, cur_end = intervals[0]
+        for start, end in intervals[1:]:
+            if start <= cur_end:
+                if end > cur_end:
+                    cur_end = end
+            else:
+                merged.append((cur_start, cur_end))
+                cur_start, cur_end = start, end
+        merged.append((cur_start, cur_end))
+
+        parts: list[str] = []
+        cursor = 0
+        for start, end in merged:
+            if start > cursor:
+                parts.append(sanitized[cursor:start])
+            parts.append("[REDACTED]")
+            cursor = end
+        if cursor < len(sanitized):
+            parts.append(sanitized[cursor:])
+        return "".join(parts)
+
+
 class _SanitizedLogStream(io.TextIOBase):
     """Line-buffered proxy that keeps diagnostics off stdout and removes payload data."""
 
-    def __init__(self, target: TextIO, sensitive_values: set[str]):
+    def __init__(
+        self,
+        target: TextIO,
+        sensitive_values: Iterable[str] | None = None,
+        *,
+        sensitive_source: object = None,
+    ):
         super().__init__()
         reconfigure = getattr(target, "reconfigure", None)
         if callable(reconfigure):
@@ -67,7 +180,19 @@ class _SanitizedLogStream(io.TextIOBase):
                 pass
         self._target = target
         self._buffer = ""
-        self._sensitive_values = sorted(sensitive_values, key=len, reverse=True)
+        self._base_sensitive_values = tuple(
+            v for v in (sensitive_values or ()) if isinstance(v, str) and v
+        )
+        self._sensitive_source = sensitive_source
+        self._redactor: _AhoCorasickRedactor | None = None
+
+    def _get_redactor(self) -> _AhoCorasickRedactor:
+        if self._redactor is None:
+            collected: set[str] = set(self._base_sensitive_values)
+            if self._sensitive_source is not None:
+                _collect_sensitive_values(self._sensitive_source, collected)
+            self._redactor = _AhoCorasickRedactor(collected)
+        return self._redactor
 
     @property
     def encoding(self) -> str | None:
@@ -92,9 +217,9 @@ class _SanitizedLogStream(io.TextIOBase):
         self._target.flush()
 
     def _sanitize(self, line: str) -> str:
-        sanitized = line
-        for sensitive in self._sensitive_values:
-            sanitized = sanitized.replace(sensitive, "[REDACTED]")
+        if _SENSITIVE_LOG_FIELD.search(line):
+            return "[PDF] 诊断信息已脱敏"
+        sanitized = self._get_redactor().redact(line)
         sanitized = _WINDOWS_ABSOLUTE_PATH.sub("[PATH]", sanitized)
         sanitized = _POSIX_ABSOLUTE_PATH.sub("[PATH]", sanitized)
         sanitized = _DATE_TIME.sub("[DATE_TIME]", sanitized)
@@ -187,9 +312,12 @@ def run_editor_cli(
             exit_code=2,
         )
 
-    sensitive_values = {input_path, output_path, request_argument}
-    _collect_sensitive_values(request, sensitive_values)
-    sanitized_logs = _SanitizedLogStream(stderr, sensitive_values)
+    sensitive_values = (input_path, output_path, request_argument)
+    sanitized_logs = _SanitizedLogStream(
+        stderr,
+        sensitive_values,
+        sensitive_source=request,
+    )
 
     try:
         with redirect_stdout(sanitized_logs), redirect_stderr(sanitized_logs):

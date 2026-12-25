@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import {
   makeCat5eWorkbookBuffer,
   makeMixedCat5eWorkbookBuffer,
+  makeRepairableCat5eWorkbookBuffer,
   XLSX_MIME,
 } from './support/workbook';
 
@@ -149,5 +150,81 @@ test('maps yellow Cat5e rows to console FAIL records end to end', async ({ page 
   }))).toEqual([
     { cableLabel: '#1', cableNumber: '1', result: 'PASS' },
     { cableLabel: '#123(console)', cableNumber: '123', result: 'FAIL' },
+  ]);
+});
+
+test('repairs missing-length drafts via bulk fill, filter/jump, and keeps 320px overflow-free', async ({ page }) => {
+  const generatedPayloads: Array<{
+    site: string;
+    records: Array<{ cableLabel: string; length: number }>;
+  }> = [];
+  await page.route('**/api/generate-report', async route => {
+    generatedPayloads.push(route.request().postDataJSON() as {
+      site: string;
+      records: Array<{ cableLabel: string; length: number }>;
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/pdf',
+      headers: {
+        'content-disposition': 'attachment; filename="repaired.pdf"',
+        'x-report-job-id': 'e2e-repaired',
+      },
+      body: '%PDF-1.4\n%%EOF\n',
+    });
+  });
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/');
+  await page.getByLabel('项目号 (Site)').fill('DE46_M140/B2.1');
+  await page.getByLabel('线缆类型').selectOption('Cat 5e');
+  await page.getByLabel('Excel 布线表').setInputFiles({
+    name: 'repairable.xlsx',
+    mimeType: XLSX_MIME,
+    buffer: makeRepairableCat5eWorkbookBuffer(),
+  });
+
+  const importResponsePromise = page.waitForResponse(response => (
+    new URL(response.url()).pathname === '/api/import-excel'
+    && response.request().method() === 'POST'
+  ));
+  await page.getByRole('button', { name: '加载并导入' }).click();
+  expect((await importResponsePromise).status()).toBe(200);
+
+  const summary = page.getByRole('region', { name: '记录汇总' });
+  await expect(summary).toContainText('总条数 3');
+  await expect(summary).toContainText('异常条数 2');
+  await expect(page.getByRole('button', { name: '生成测试报告' })).toBeDisabled();
+
+  // 320px narrow screen stays free of horizontal overflow even with summary, toolbar, and bulk bar open
+  expect(await page.evaluate(() => (
+    document.documentElement.scrollWidth > innerWidth
+  ))).toBe(false);
+
+  // Filter, search, and jump to next anomaly
+  await page.getByRole('button', { name: '仅异常 (2)' }).click();
+  await expect(page.getByRole('table', { name: '线缆记录预览' })).toHaveAttribute('aria-rowcount', '3');
+  await page.getByRole('button', { name: '定位下一条异常' }).click();
+  await expect(page.locator('[data-highlighted-record="true"]')).toHaveCount(1);
+
+  // Bulk fill missing rows with exact 7 m
+  await page.getByLabel('批量目标长度 (m)').fill('7');
+  await page.getByRole('button', { name: '应用长度 (2 条)' }).click();
+
+  await expect(summary).toContainText('异常条数 0');
+  const generateButton = page.getByRole('button', { name: '生成测试报告' });
+  await expect(generateButton).toBeEnabled();
+
+  const downloadPromise = page.waitForEvent('download');
+  await generateButton.click();
+  await downloadPromise;
+
+  expect(generatedPayloads).toHaveLength(1);
+  const [generatedPayload] = generatedPayloads;
+  expect(generatedPayload.site).toBe('DE46_M140/B2.1');
+  expect(generatedPayload.records.map(r => [r.cableLabel, r.length])).toEqual([
+    ['#A-01', expect.any(Number)],
+    ['#B-02(console)', 7],
+    ['#C-03', 7],
   ]);
 });

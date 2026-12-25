@@ -457,7 +457,7 @@ describe('workbook validation and limits', () => {
       await expectApiError(await publicHandler()(multipartRequest({ file })), {
         status: 400,
         code: 'UNSUPPORTED_EXCEL_FILE',
-        message: '仅支持有效的 .xls 或 .xlsx Excel 文件。',
+        message: '仅支持有效的 .xls、.xlsx 或 .xlsm Excel 文件。',
         field: 'file',
       });
     },

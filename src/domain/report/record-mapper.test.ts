@@ -63,6 +63,7 @@ test('preserves Cat5e formulas and random call order', () => {
     length: 100,
     nextMargin: 11.5,
     dateTime: '10-07-2026 09:00:00 AM',
+    timeSource: 'imported',
   }]);
   expect(random.calls()).toBe(3);
 });
@@ -324,4 +325,31 @@ test('builds a filesystem-safe timestamped PDF name', () => {
 
   expect(suggestedPdfName(draft, new Date(2026, 6, 10, 9, 5, 7)))
     .toBe('DE_46_West_Cat_5e_20260710_090507.pdf');
+});
+
+test('marks records with valid source timestamps as imported and missing ones as generated', () => {
+  const rows = [
+    importRow({ cableNumber: '1', dateTime: '09-07-2026 02:15:30 PM' }),
+    importRow({
+      cableNumber: '2',
+      dateTime: null,
+      source: { sheetName: 'OOB', rowNumber: 3, expansionIndex: 0, rule: 'cat5e-oob' },
+    }),
+  ];
+
+  const records = mapImportedRows(rows, {
+    cableType: 'Cat 5e',
+    startingDateTime: '10-07-2026 09:00:00 AM',
+    random: { next: () => 0 },
+    idFactory: defaultRecordIdFactory,
+  });
+
+  expect(records[0]).toMatchObject({
+    dateTime: '09-07-2026 02:15:30 PM',
+    timeSource: 'imported',
+  });
+  expect(records[1]).toMatchObject({
+    dateTime: '10-07-2026 09:00:50 AM',
+    timeSource: 'generated',
+  });
 });

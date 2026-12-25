@@ -162,9 +162,24 @@ function applyStartingDateTimeChange(
   let recordsChanged = false;
   const records = source.records.map((record, index) => {
     const dateTime = change.dateTimes[index];
-    if (dateTime === undefined || dateTime === record.dateTime) return record;
+    const nextTimeSource = change.markAllGenerated ? 'generated' as const : record.timeSource;
+    const nextTimeAnchor = change.timeAnchors ? change.timeAnchors[index] : record.timeAnchor;
+    const clearingTimeIssue = Boolean(change.markAllGenerated && record.timeIssue !== undefined);
+    const dateChanged = dateTime !== undefined && dateTime !== record.dateTime;
+    const sourceChanged = change.markAllGenerated && record.timeSource !== 'generated';
+    const anchorChanged = change.timeAnchors !== undefined && nextTimeAnchor !== record.timeAnchor;
+    if (!dateChanged && !sourceChanged && !anchorChanged && !clearingTimeIssue) return record;
     recordsChanged = true;
-    return { ...record, dateTime };
+    const { timeIssue: _clearedIssue, timeAnchor: _prevAnchor, ...rest } = record;
+    void _clearedIssue;
+    void _prevAnchor;
+    return {
+      ...rest,
+      ...(!change.markAllGenerated && record.timeIssue ? { timeIssue: record.timeIssue } : {}),
+      dateTime: dateTime ?? record.dateTime,
+      ...(nextTimeSource !== undefined ? { timeSource: nextTimeSource } : {}),
+      ...(nextTimeAnchor !== undefined ? { timeAnchor: nextTimeAnchor } : {}),
+    };
   });
   const selectionChanged = model.selection.startingDateTime !== change.value;
   if (!selectionChanged && !recordsChanged) return model;
@@ -178,25 +193,32 @@ function applyStartingDateTimeChange(
   };
 }
 
-function applyCableLabelChanges(
+function applyDateTimeChange(
   model: WorkflowModel,
   source: ReportDraft | null,
-  values: ReadonlyMap<string, string>,
+  id: string,
+  value: string,
 ): WorkflowModel {
-  if (source === null || values.size === 0) return model;
+  if (source === null) return model;
 
   let changed = false;
   const records = source.records.map(record => {
-    if (!values.has(record.id)) return record;
-    const rawCableLabel = values.get(record.id);
-    if (rawCableLabel === undefined) return record;
-    const cableLabel = rawCableLabel.trim();
-    const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
-    if (record.cableLabel === cableLabel && record.cableNumber === cableNumber) {
+    if (record.id !== id) return record;
+    if (record.dateTime === value
+        && record.timeIssue === undefined
+        && record.timeSource === 'imported'
+        && record.timeAnchor === undefined) {
       return record;
     }
     changed = true;
-    return { ...record, cableLabel, cableNumber };
+    const { timeIssue: _clearedIssue, timeAnchor: _clearedAnchor, ...rest } = record;
+    void _clearedIssue;
+    void _clearedAnchor;
+    return {
+      ...rest,
+      dateTime: value,
+      timeSource: 'imported' as const,
+    };
   });
   if (!changed) return model;
 
@@ -204,6 +226,124 @@ function applyCableLabelChanges(
   const draft = withDraftChanges(source, { revision, records });
   return {
     ...toReadyModel(model, draft, null),
+    revision,
+  };
+}
+
+function applyCableLabelChanges(
+  model: WorkflowModel,
+  source: ReportDraft | null,
+  values: ReadonlyMap<string, string>,
+  deletedIds?: ReadonlySet<string>,
+  lengths?: ReadonlyMap<string, number>,
+): WorkflowModel {
+  const hasDeletes = deletedIds !== undefined && deletedIds.size > 0;
+  const hasLengths = lengths !== undefined && lengths.size > 0;
+  if (source === null || (values.size === 0 && !hasDeletes && !hasLengths)) return model;
+
+  let changed = false;
+  let records: ReportDraft['records'][number][];
+  if (!hasDeletes) {
+    let copied: ReportDraft['records'][number][] | null = null;
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      let nextRecord = record;
+      if (values.has(record.id)) {
+        const rawCableLabel = values.get(record.id);
+        if (rawCableLabel !== undefined) {
+          const cableLabel = rawCableLabel.trim();
+          const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
+          if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
+            changed = true;
+            nextRecord = { ...nextRecord, cableLabel, cableNumber };
+          }
+        }
+      }
+      if (hasLengths && lengths.has(record.id)) {
+        const nextLength = lengths.get(record.id);
+        if (nextLength !== undefined && Number.isFinite(nextLength)
+            && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
+          changed = true;
+          const { lengthIssue: _cleared, ...rest } = nextRecord;
+          void _cleared;
+          nextRecord = { ...rest, length: nextLength };
+        }
+      }
+      if (nextRecord !== record) {
+        if (copied === null) copied = source.records.slice();
+        copied[index] = nextRecord;
+      }
+    }
+    if (!changed || copied === null) return model;
+    records = copied;
+  } else {
+    records = [];
+    for (let index = 0; index < source.records.length; index++) {
+      const record = source.records[index];
+      if (deletedIds.has(record.id)) {
+        changed = true;
+        continue;
+      }
+      let nextRecord = record;
+      if (values.has(record.id)) {
+        const rawCableLabel = values.get(record.id);
+        if (rawCableLabel !== undefined) {
+          const cableLabel = rawCableLabel.trim();
+          const cableNumber = cableNumberFromCableLabel(cableLabel, source.cableType);
+          if (nextRecord.cableLabel !== cableLabel || nextRecord.cableNumber !== cableNumber) {
+            changed = true;
+            nextRecord = { ...nextRecord, cableLabel, cableNumber };
+          }
+        }
+      }
+      if (hasLengths && lengths.has(record.id)) {
+        const nextLength = lengths.get(record.id);
+        if (nextLength !== undefined && Number.isFinite(nextLength)
+            && (nextRecord.length !== nextLength || nextRecord.lengthIssue !== undefined)) {
+          changed = true;
+          const { lengthIssue: _cleared, ...rest } = nextRecord;
+          void _cleared;
+          nextRecord = { ...rest, length: nextLength };
+        }
+      }
+      records.push(nextRecord);
+    }
+    if (!changed) return model;
+  }
+
+  const revision = model.revision + 1;
+  const draft = withDraftChanges(source, { revision, records });
+  return {
+    ...toReadyModel(model, draft, null),
+    revision,
+  };
+}
+
+function applyLengthChanges(
+  model: WorkflowModel,
+  source: ReportDraft | null,
+  values: ReadonlyMap<string, number>,
+  announcement?: string,
+): WorkflowModel {
+  if (source === null || values.size === 0) return model;
+
+  let changed = false;
+  const records = source.records.map(record => {
+    if (!values.has(record.id)) return record;
+    const nextLength = values.get(record.id);
+    if (nextLength === undefined || !Number.isFinite(nextLength)) return record;
+    if (record.length === nextLength && record.lengthIssue === undefined) return record;
+    changed = true;
+    const { lengthIssue: _cleared, ...rest } = record;
+    void _cleared;
+    return { ...rest, length: nextLength };
+  });
+  if (!changed) return model;
+
+  const revision = model.revision + 1;
+  const draft = withDraftChanges(source, { revision, records });
+  return {
+    ...toReadyModel(model, draft, announcement ?? null),
     revision,
   };
 }
@@ -236,8 +376,18 @@ function applyDraftChange(
       return applySiteChange(model, source, change.value);
     case 'starting-date-time':
       return applyStartingDateTimeChange(model, source, change);
+    case 'date-time':
+      return applyDateTimeChange(model, source, change.id, change.value);
     case 'cable-labels':
-      return applyCableLabelChanges(model, source, change.values);
+      return applyCableLabelChanges(
+        model,
+        source,
+        change.values,
+        change.deletedIds,
+        change.lengths,
+      );
+    case 'lengths':
+      return applyLengthChanges(model, source, change.values, change.announcement);
     case 'delete':
       return applyDelete(model, source, change.id);
   }
@@ -287,13 +437,23 @@ function handleSelectionChange(
   const cableType = hasOwn(patch, 'cableType') && patch.cableType !== undefined
     ? patch.cableType
     : model.selection.cableType;
-  if (Object.is(file, model.selection.file) && cableType === model.selection.cableType) {
+  const includeHiddenSheets = hasOwn(patch, 'includeHiddenSheets') && patch.includeHiddenSheets !== undefined
+    ? patch.includeHiddenSheets
+    : model.selection.includeHiddenSheets;
+  if (Object.is(file, model.selection.file)
+      && cableType === model.selection.cableType
+      && Boolean(includeHiddenSheets) === Boolean(model.selection.includeHiddenSheets)) {
     return model;
   }
 
   return {
     revision: model.revision + 1,
-    selection: { ...model.selection, file, cableType },
+    selection: {
+      ...model.selection,
+      file,
+      cableType,
+      ...(includeHiddenSheets ? { includeHiddenSheets: true } : { includeHiddenSheets: false }),
+    },
     state: { status: 'idle' },
     recoverableDraft: null,
     announcement: null,
@@ -334,13 +494,32 @@ function handleImportSucceeded(
   const draft = withDraftChanges(action.draft, {
     revision: model.revision,
     site: model.selection.site,
-    records: action.draft.records.map(record => ({ ...record })),
+    records: action.draft.records,
   });
   draft.cableType = model.selection.cableType;
+  // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
+  const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
+  let repairableLengthCount = 0;
+  let repairableTimeCount = 0;
+  for (let index = 0; index < draft.records.length; index++) {
+    const record = draft.records[index];
+    if (record.lengthIssue !== undefined) repairableLengthCount++;
+    if (record.timeIssue !== undefined || record.timeSource === 'imported-invalid') {
+      repairableTimeCount++;
+    }
+  }
+  const issueParts: string[] = [];
+  if (repairableLengthCount > 0) issueParts.push(`${repairableLengthCount} 条存在长度异常`);
+  if (repairableTimeCount > 0) issueParts.push(`${repairableTimeCount} 条存在时间异常`);
+  const baseMessage = issueParts.length > 0
+    ? `已导入 ${draft.records.length} 条记录，其中 ${issueParts.join('、')}，修复或删除后方可生成报告。`
+    : `已导入 ${draft.records.length} 条记录。`;
   return toReadyModel(
-    model,
+    { ...model, draftIntegrity: action.integrity },
     draft,
-    `已导入 ${draft.records.length} 条记录。`,
+    baseMessage + (warnings?.length
+      ? `另有 ${warnings.length} 段因长度问题未导入。${warnings.slice(0, 3).join(' ')}`
+      : ''),
   );
 }
 
@@ -354,10 +533,12 @@ function handleGenerateStarted(
   if (source.revision !== model.revision || action.snapshot.revision !== model.revision) {
     return model;
   }
-  if (!ReportDraftSchema.safeParse(source).success) return model;
   if (action.snapshot.cableType !== model.selection.cableType) return model;
   if (action.snapshot.site !== model.selection.site) return model;
-  if (!ReportDraftSchema.safeParse(action.snapshot).success) return model;
+  if (!ReportDraftSchema.safeParse(source).success) return model;
+  if (action.snapshot !== source && reportDraftValidationMessage(action.snapshot) !== null) {
+    return model;
+  }
 
   const snapshot = createReportSnapshot(source);
   return {
@@ -438,6 +619,7 @@ export function workflowReducer(
         state: {
           status: 'error',
           phase: 'import',
+          integrity: action.integrity,
           message: action.message,
           retryable: action.retryable,
         },

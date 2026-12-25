@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 import sys
 from typing import Sequence
 
 import fitz
 
-from ..cid import _fix_lc_template_date
+from ..cid import _debug_enabled, _fix_lc_template_date
 from ..layout import (
     _apply_redacts_and_inserts,
     _draw_failed_result_icons,
@@ -18,11 +17,13 @@ from ..layout import (
     _format_lc_label,
     _format_pdf_value,
     _get_lc_rows,
+    _insert_wide_labels,
     _iter_page_spans,
+    _label_style,
+    _needs_wide_labels,
     _queue_lc_site_update,
     _queue_page_number_update,
     _redraw_lc_data_outline,
-    _replace_template_datetimes,
     _rewrite_lc_datetimes,
     _row_clear_rect,
     save_pdf_compact as _save_pdf_compact,
@@ -36,12 +37,13 @@ from ..summary import (
 from ..types import CableRecordPayload, PdfEditResult
 
 
-def _fill_lc_data_page(page, page_records, site, page_num):
+def _fill_lc_data_page(page, page_records, site, page_num, wide_labels):
     rows = _get_lc_rows(page)
     redacts = []
     inserts = []
 
-    _queue_lc_site_update(page, site, redacts, inserts)
+    if page_num == 1:
+        _queue_lc_site_update(page, site, redacts, inserts)
     _queue_page_number_update(page, page_num, redacts, inserts)
 
     for row_idx, row in enumerate(rows):
@@ -65,35 +67,35 @@ def _fill_lc_data_page(page, page_records, site, page_num):
             if not field:
                 continue
             redacts.append(_expanded_rect(field["bbox"], 1.2, 1.0))
+            if field_name == "cable_label" and wide_labels:
+                continue
             baseline = field["origin"][1] if field.get("origin") else field["bbox"][3]
             inserts.append({
                 "x": field["bbox"][0],
                 "y": baseline,
                 "text": values[field_name],
                 "size": field["size"],
-                "font": "calibri",
+                **(_label_style(values[field_name]) if field_name == "cable_label"
+                   else {"font": "calibri", "min_size": 4.5}),
                 "max_width": (
                     (84.0 if field_name == "cable_label" else 155.0)
                     - field["bbox"][0]
                     if field_name in {"cable_label", "limit"}
                     else None
                 ),
-                "min_size": 4.5,
             })
 
     _apply_redacts_and_inserts(page, redacts, inserts)
-    _replace_template_datetimes(page, page_records)
     _rewrite_lc_datetimes(page, rows, page_records)
     _redraw_lc_data_outline(page)
     _draw_failed_result_icons(page, page_records, "lc")
     return len(page_records)
 
 
-def _fill_lc_summary_page(page, page_records, all_records, site, page_num):
+def _fill_lc_summary_page(page, page_records, all_records, site, page_num, wide_labels):
     redacts = []
     inserts = []
     rows = _get_lc_rows(page, max_y=440)
-    _queue_lc_site_update(page, site, redacts, inserts)
 
     fail_count = sum(1 for record in all_records if str(record.get("result", "")).strip().upper() == "FAIL")
     pass_count = len(all_records) - fail_count
@@ -105,6 +107,9 @@ def _fill_lc_summary_page(page, page_records, all_records, site, page_num):
         _draw_lc_summary_boxes(page, 55.0, site, pass_count, fail_count, total_length_str)
         _draw_final_footer(page, page)
         return
+
+    if page_num == 1:
+        _queue_lc_site_update(page, site, redacts, inserts)
 
     for row_idx, row in enumerate(rows):
         if row_idx >= len(page_records):
@@ -127,20 +132,22 @@ def _fill_lc_summary_page(page, page_records, all_records, site, page_num):
             if not field:
                 continue
             redacts.append(_expanded_rect(field["bbox"], 1.2, 1.0))
+            if field_name == "cable_label" and wide_labels:
+                continue
             baseline = field["origin"][1] if field.get("origin") else field["bbox"][3]
             inserts.append({
                 "x": field["bbox"][0],
                 "y": baseline,
                 "text": values[field_name],
                 "size": field["size"],
-                "font": "calibri",
+                **(_label_style(values[field_name]) if field_name == "cable_label"
+                   else {"font": "calibri", "min_size": 4.5}),
                 "max_width": (
                     (84.0 if field_name == "cable_label" else 155.0)
                     - field["bbox"][0]
                     if field_name in {"cable_label", "limit"}
                     else None
                 ),
-                "min_size": 4.5,
             })
 
     last_row = rows[len(page_records) - 1]
@@ -152,24 +159,7 @@ def _fill_lc_summary_page(page, page_records, all_records, site, page_num):
     # final populated row.
     redacts.append(fitz.Rect(8.5, data_bottom_y - 0.4, 576.5, 523.5))
 
-    spans = _iter_page_spans(page)
-    for span in spans:
-        text = span["text"]
-        baseline = span["origin"][1] if span.get("origin") else span["bbox"][3]
-
-        if text.startswith("Printed:"):
-            printed_text = f"Printed: {datetime.now().strftime('%Y/%m/%d %H:%M:%S')}"
-            redacts.append(_expanded_rect(span["bbox"], 2.0, 1.0))
-            inserts.append({
-                "x": span["bbox"][0],
-                "y": baseline,
-                "text": printed_text,
-                "size": span["size"],
-                "font": "calibri-bold",
-            })
-
     _apply_redacts_and_inserts(page, redacts, inserts)
-    _replace_template_datetimes(page, page_records)
     _rewrite_lc_datetimes(page, rows, page_records)
     _redraw_lc_data_outline(page, data_bottom_y)
     _draw_failed_result_icons(page, page_records, "lc")
@@ -186,6 +176,7 @@ def edit_lc_pdf(
     """Fill an LC template and return the stable engine result contract."""
     input_path = Path(input_path)
     output_path = Path(output_path)
+    wide_labels = _needs_wide_labels(records, "lc")
     template_doc = fitz.open(input_path)
     doc = fitz.open()
 
@@ -203,13 +194,11 @@ def edit_lc_pdf(
         summary_start_idx = min(total_records, data_pages_needed * rows_per_page)
         summary_records = records[summary_start_idx:]
 
-        print("[INFO] : LC", file=sys.stderr)
-        print(f"[INFO] LC rows/page: {rows_per_page}", file=sys.stderr)
-        print(f"[INFO] LC summary rows/page: {summary_rows}", file=sys.stderr)
-        print(
-            f"[INFO] LC data pages needed before summary: {data_pages_needed}",
-            file=sys.stderr,
-        )
+        if _debug_enabled():
+            print(
+                f"[INFO] template=LC rows/page={rows_per_page} summary_rows={summary_rows} data_pages={data_pages_needed}",
+                file=sys.stderr,
+            )
 
         for page_idx in range(data_pages_needed):
             source_page = min(page_idx, template_data_pages - 1)
@@ -217,7 +206,9 @@ def edit_lc_pdf(
             page = doc[-1]
             start = page_idx * rows_per_page
             page_records = records[start:start + rows_per_page]
-            _fill_lc_data_page(page, page_records, site, page_idx + 1)
+            _fill_lc_data_page(page, page_records, site, page_idx + 1, wide_labels)
+            if wide_labels:
+                _insert_wide_labels(page, page_records, "lc")
 
         doc.insert_pdf(
             template_doc,
@@ -230,7 +221,10 @@ def edit_lc_pdf(
             records,
             site,
             data_pages_needed + 1,
+            wide_labels,
         )
+        if wide_labels:
+            _insert_wide_labels(doc[-1], summary_records, "lc")
 
         _save_pdf_compact(doc, output_path)
     finally:

@@ -696,21 +696,34 @@ describe('legacy parsing rules', () => {
     });
   });
 
-  it('skips only the ODF segment whose corresponding length is invalid', () => {
-    const result = importExcel(workbookInput([
-      ['Cross Connect', [
-        ['线缆类型', '线号', '线长', '线号', '线长'],
-        ['SM,LC-LC', '#1', '', '#2', 22],
-      ]],
-    ]), 'LC');
+  it('retains the ODF segment with missing length as a repairable draft alongside its valid sibling', () => {
+    const result = importExcel({
+      ...workbookInput([
+        ['Cross Connect', [
+          ['线缆类型', '线号', '线长', '线号', '线长'],
+          ['SM,LC-LC', '#1', '', '#2', 22],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'LC');
 
     expect(result.rows.map(row => ({
       cableNumber: row.cableNumber,
       length: row.length,
+      issueCode: row.lengthIssue?.code,
       expansionIndex: row.source.expansionIndex,
     }))).toEqual([
-      { cableNumber: '#2', length: 22, expansionIndex: 1 },
+      { cableNumber: '#1', length: null, issueCode: 'LENGTH_MISSING', expansionIndex: 0 },
+      { cableNumber: '#2', length: 22, issueCode: undefined, expansionIndex: 1 },
     ]);
+    expect(result.metadata.repairableLengthCount).toBe(1);
+    expect(result.metadata.integrity?.sheets[0]).toMatchObject({
+      recognized: 1,
+      expanded: 2,
+      imported: 2,
+      skipped: 0,
+      needsRepair: 1,
+    });
   });
 
   it('keeps the first Cable Label when duplicate number columns are not an ODF path', () => {
@@ -837,21 +850,57 @@ describe('legacy parsing rules', () => {
     ]);
   });
 
-  it('keeps the legacy Vertical QTY integer and minimum-one behavior', () => {
-    const result = importExcel(workbookInput([
-      ['Vertical Cabling', [
-        ['Rack&Room', 'RU', '线缆类型', 'QTY', 'Length'],
-        ['DE46', 'RU01', '红', 2.9, 30],
-        ['DE47', 'RU02', '红', 0, 30],
-        ['DE48', 'RU03', '红', -4, 30],
-        ['DE49', 'RU04', '红', 'invalid', 30],
-      ]],
-    ]), 'Cat 5e (Vertical Cabling)');
+  it('skips explicit Vertical QTY=0 and unit-suffixed zero placeholders with an integrity note', () => {
+    const result = importExcel({
+      ...workbookInput([
+        ['Vertical Cabling', [
+          ['Rack&Room', 'RU', '线缆类型', 'QTY', 'Length'],
+          ['DE46', 'RU01', '红', 2, 30],
+          ['DE47', 'RU02', '红', 0, 30],
+          ['0', '0', '红', '0.0', ''],
+          ['', '', '红', '0条', ''],
+          ['DE48', 'RU03', '红', '0 pcs', 30],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'Cat 5e (Vertical Cabling)');
 
     expect(result.rows.map(row => row.cableNumber)).toEqual([
-      'DE46-01-1', 'DE46-01-2', 'DE47-02-1', 'DE48-03-1', 'DE49-04-1',
+      'DE46-01-1', 'DE46-01-2',
     ]);
-    expect(result.rows.map(row => row.source.expansionIndex)).toEqual([0, 1, 0, 0, 0]);
+    expect(result.rows.map(row => row.source.expansionIndex)).toEqual([0, 1]);
+    expect(result.metadata.integrity?.sheets[0]).toMatchObject({
+      recognized: 5,
+      expanded: 2,
+      imported: 2,
+      skipped: 4,
+    });
+    const zeroQtyIssues = result.metadata.integrity?.sheets[0].issues.filter(
+      issue => issue.reason.includes('零数量占位已跳过'),
+    );
+    expect(zeroQtyIssues).toHaveLength(4);
+    expect(zeroQtyIssues?.map(issue => issue.row)).toEqual([3, 4, 5, 6]);
+  });
+
+  it.each([
+    ['decimal', 2.9],
+    ['negative', -4],
+    ['ratio', '32/16'],
+    ['text', 'invalid'],
+    ['blank when QTY column exists', ''],
+  ] as const)('rejects ambiguous or invalid Vertical QTY (%s) instead of truncating or defaulting to 1', (_label, badQty) => {
+    expect(() => importExcel({
+      ...workbookInput([
+        ['Vertical Cabling', [
+          ['Rack&Room', 'RU', '线缆类型', 'QTY', 'Length'],
+          ['DE46', 'RU01', '红', badQty, 30],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'Cat 5e (Vertical Cabling)')).toThrow(expect.objectContaining({
+      code: 'ROW_EVIDENCE_CONFLICT',
+      location: 'Vertical Cabling!D2',
+    }));
   });
 
   it('does not apply the yellow Cat5e rule to Vertical Cabling', () => {
@@ -910,12 +959,13 @@ describe('workbook boundary', () => {
     );
   });
 
-  it('rejects an oversized declared sheet range before materializing its cell matrix', () => {
+  it('rejects a worksheet whose populated cells exceed column limits', () => {
     const workbook = XLSX.utils.book_new();
     const worksheet = XLSX.utils.aoa_to_sheet([
       ['线缆类型', '线号', '线长'],
       ['红', '1', 10],
     ]);
+    worksheet.IW2 = { t: 's', v: 'overflow' };
     worksheet['!ref'] = 'A1:IW2';
     XLSX.utils.book_append_sheet(workbook, worksheet, 'OOB');
     const bytes = new Uint8Array(XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }));
@@ -924,6 +974,95 @@ describe('workbook boundary', () => {
       () => importExcel({ fileName: 'extreme.xlsx', mimeType: XLSX_MIME, bytes }, 'Cat 5e'),
       { code: 'EXCEL_SHEET_TOO_LARGE', retryable: false, field: 'file' },
     );
+  });
+
+  it('trims ghost empty !ref ranges (e.g. A1:XFD1048576 and A1:IW5) to real populated cells', () => {
+    const hugeGhostSheet = XLSX.utils.aoa_to_sheet([
+      ['线缆类型', '线号', '线长'],
+      ['红', 'GHOST-1', 15],
+    ]);
+    hugeGhostSheet.XFD1048576 = { t: 'z' } as XLSX.CellObject;
+    hugeGhostSheet['!ref'] = 'A1:XFD1048576';
+    const trimmed = readSheetRows(hugeGhostSheet);
+    expect(trimmed.rows).toEqual([
+      ['线缆类型', '线号', '线长'],
+      ['红', 'GHOST-1', 15],
+    ]);
+
+    const workbook = XLSX.utils.book_new();
+    const worksheet = XLSX.utils.aoa_to_sheet([
+      ['线缆类型', '线号', '线长'],
+      ['红', 'GHOST-2', 15],
+    ]);
+    worksheet.IW5 = { t: 'z' } as XLSX.CellObject;
+    worksheet['!ref'] = 'A1:IW5';
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'OOB');
+    const bytes = new Uint8Array(XLSX.write(workbook, { type: 'array', bookType: 'xlsx' }));
+
+    const result = importExcel({ fileName: 'ghost-ref.xlsx', mimeType: XLSX_MIME, bytes }, 'Cat 5e');
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ cableNumber: 'GHOST-2', length: 15 });
+  });
+
+  it('accepts empty or octet-stream MIME when extension and magic bytes match, and supports .xlsm with bookVBA disabled', () => {
+    const xlsxBytes = readFixtureBytes('cat5e-oob.xlsx');
+    const xlsBytes = readFixtureBytes('lc.xls');
+    const xlsmMime = 'application/vnd.ms-excel.sheet.macroenabled.12';
+
+    expect(importExcel({ fileName: 'cat5e-oob.xlsx', mimeType: '', bytes: xlsxBytes }, 'Cat 5e').rows).toHaveLength(1);
+    expect(importExcel({ fileName: 'cat5e-oob.xlsx', mimeType: 'application/octet-stream', bytes: xlsxBytes }, 'Cat 5e').rows).toHaveLength(1);
+    expect(importExcel({ fileName: 'lc.xls', mimeType: '', bytes: xlsBytes }, 'LC').rows).toHaveLength(1);
+    expect(importExcel({ fileName: 'lc.xls', mimeType: 'application/octet-stream', bytes: xlsBytes }, 'LC').rows).toHaveLength(1);
+    expect(importExcel({ fileName: 'macro.xlsm', mimeType: xlsmMime, bytes: xlsxBytes }, 'Cat 5e').rows).toHaveLength(1);
+    expect(importExcel({ fileName: 'macro.xlsm', mimeType: '', bytes: xlsxBytes }, 'Cat 5e').rows).toHaveLength(1);
+
+    // Bad magic or mismatched explicit MIME still rejected for .xlsm
+    expectImportError(
+      () => importExcel({ fileName: 'macro.xlsm', mimeType: xlsmMime, bytes: xlsBytes }, 'Cat 5e'),
+      { code: 'UNSUPPORTED_EXCEL_FILE', retryable: false },
+    );
+    expectImportError(
+      () => importExcel({ fileName: 'macro.xlsm', mimeType: 'text/plain', bytes: xlsxBytes }, 'Cat 5e'),
+      { code: 'UNSUPPORTED_EXCEL_FILE', retryable: false },
+    );
+  });
+
+  it('uses controlled phase-2 fallback for non-YYBX Cat5e sheets and annotates the source sheet', () => {
+    const result = importExcel({
+      ...workbookInput([
+        ['Vertical Cabling', [
+          ['线缆类型', '线号', '线长'],
+          ['Cat 5e (Red)', 'V1', 10],
+        ]],
+        ['Equipment List', [
+          ['线缆类型', '线号', '线长'],
+          ['Cat 5e (Red)', 'EQ1', 10],
+        ]],
+        ['Workload', [
+          ['线缆类型', '线号', '线长'],
+          ['Cat 5e (Red)', 'WL1', 10],
+        ]],
+        ['Horizontal Copper', [
+          ['线缆类型', '线号', '线长'],
+          ['RJ45 Cat5e(Red)', 'C1', 12],
+          ['Cat 5e (Yellow)', 'C2', 18],
+          ['Ordered', 'NO1', 20],
+          ['Red LC SM', 'NO2', 25],
+        ]],
+      ]),
+      includeIntegrity: true,
+    }, 'Cat 5e');
+
+    expect(result.rows.map(row => [row.source.sheetName, row.cableNumber, row.length])).toEqual([
+      ['Horizontal Copper', 'C1', 12],
+      ['Horizontal Copper', 'C2', 18],
+    ]);
+    const copperCheck = result.metadata.integrity?.sheets.find(
+      sheet => sheet.sheetName === 'Horizontal Copper',
+    );
+    expect(copperCheck?.issues.some(
+      issue => issue.reason.includes('受控回退') && issue.reason.includes('Horizontal Copper'),
+    )).toBe(true);
   });
 
   it.each(['garbage', 'B2:A1', 'A0:A1'])(

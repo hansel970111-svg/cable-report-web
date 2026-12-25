@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import weakref
 
 import fitz
 
@@ -33,7 +34,7 @@ FONT_NAME_MAP = {
 # ,
 FONT_SIZE_FACTOR = 1.0
 DEFAULT_FONT_SIZE = 8.0
-_PAGE_FONT_CACHE = set()
+_DOC_FONT_CACHE = weakref.WeakKeyDictionary()
 _TEXTWRITER_FONT_CACHE = {}
 
 _ROW_IMAGE_FIRST_RECTS = {
@@ -86,8 +87,20 @@ def save_pdf_compact(doc, output_path):
         doc.save(output_path, encryption=fitz.PDF_ENCRYPT_NONE)
 
 
-def _page_font_key(page, fontname):
-    return (id(page.parent), page.xref, fontname)
+def _ensure_page_font(page, fontfile, fontname):
+    doc = page.parent
+    try:
+        cache = _DOC_FONT_CACHE.setdefault(doc, set())
+    except TypeError:
+        if any(font[4] == fontname for font in page.get_fonts(full=False)):
+            return
+        page.insert_font(fontfile=fontfile, fontname=fontname)
+        return
+
+    key = (page.xref, fontname)
+    if key not in cache:
+        page.insert_font(fontfile=fontfile, fontname=fontname)
+        cache.add(key)
 
 
 def _draw_clear_rect(page, rect):
@@ -279,19 +292,13 @@ def _insert_text_with_font_fitted(
     if fontname == 'calibri':
         if os.path.exists(CALIBRI_REGULAR_FONT):
             actual_fontname = "CalibriRegular"
-            cache_key = _page_font_key(page, actual_fontname)
-            if cache_key not in _PAGE_FONT_CACHE:
-                page.insert_font(fontfile=CALIBRI_REGULAR_FONT, fontname=actual_fontname)
-                _PAGE_FONT_CACHE.add(cache_key)
+            _ensure_page_font(page, CALIBRI_REGULAR_FONT, actual_fontname)
         else:
             actual_fontname = "helv"
     elif fontname == 'calibri-bold':
         if os.path.exists(CALIBRI_BOLD_FONT):
             actual_fontname = "CalibriBold"
-            cache_key = _page_font_key(page, actual_fontname)
-            if cache_key not in _PAGE_FONT_CACHE:
-                page.insert_font(fontfile=CALIBRI_BOLD_FONT, fontname=actual_fontname)
-                _PAGE_FONT_CACHE.add(cache_key)
+            _ensure_page_font(page, CALIBRI_BOLD_FONT, actual_fontname)
         else:
             actual_fontname = "hebo"
     else:
@@ -627,8 +634,90 @@ def _format_pdf_value(value):
     return str(value)
 
 
+# The three fixed A4 forms have unused space to the right of Date & Time.
+# (safe narrow width, left edge of the Limit strip, translation in points).
+# Keep the original result, factory and media icons, including FAIL artwork.
+_LABEL_COLUMNS = {
+    "cat5e": (161.0, 196.0, 36.0),
+    "lc": (55.0, 86.0, 146.0),
+    "mpo": (63.0, 92.0, 141.0),
+}
+_WIDE_LABEL_WIDTH = 202.0
+_MIN_LONG_LABEL_SIZE = 5.5
+
+
+def _label_style(label):
+    # Use the Calibri-metric font across all label lengths so vertical and
+    # console labels stay visually consistent with the Softing template.
+    if len(label) <= 13:
+        return {"font": "calibri", "min_size": 4.5}
+    return {"font": "calibri", "min_size": _MIN_LONG_LABEL_SIZE}
+
+
+def _needs_wide_labels(records, kind):
+    """Check all rows before rendering. Never let a minimum-size clamp overflow."""
+    normal_width = _LABEL_COLUMNS[kind][0]
+    wide = False
+    # Align width validation with the actual Carlito-Regular font metrics used
+    # for rendering and mirrored in src/domain/report/schema.ts.
+    font = _get_textwriter_font("calibri")
+    for record in records:
+        raw = _raw_label(record)
+        if len(raw) > 65:
+            raise ValueError("Cable Label exceeds the 65 character limit")
+        if raw and not re.fullmatch(r"[A-Za-z0-9 #_/&().+:,\[\]@-]+", raw):
+            raise ValueError("Cable Label contains unsupported characters")
+        # Match the schema's reservation for the optional LC prefix.
+        prefixed = raw if raw.startswith("#") else "#" + raw
+        if font.text_length(prefixed, fontsize=_MIN_LONG_LABEL_SIZE) > _WIDE_LABEL_WIDTH:
+            raise ValueError("Cable Label exceeds the readable PDF column width")
+        if not wide:
+            label = prefixed if kind == "lc" else raw
+            style = _label_style(label)
+            normal_font = _get_textwriter_font(style["font"])
+            # Use the spare space before reducing a long label below 6 pt.
+            size = 6.0 if len(label) > 13 else style["min_size"]
+            wide = normal_font.text_length(label, fontsize=size) > normal_width
+    return wide
+
+
+def _insert_wide_labels(page, records, kind):
+    """Move the vector columns together and add one searchable span per label."""
+    if not records:
+        return
+    _, left, shift = _LABEL_COLUMNS[kind]
+    first = _RESULT_ICON_FIRST_RECTS[kind].y0 + 7.0
+    last = first + _RESULT_ICON_ROW_PITCH * (len(records) - 1)
+    strip = fitz.Rect(left, 76.0, 568.0 - shift, last + 6.5)
+    with fitz.open() as columns:
+        columns.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        # show_pdf_page's visual clip alone leaves out-of-bounds text in
+        # extraction. Physically clip the source and redact the old positions.
+        columns[0].clip_to_rect(strip)
+        _clear_template_region(page, strip)
+        page.show_pdf_page(strip + (shift, 0, shift, 0), columns, 0, clip=strip)
+
+    inserts = []
+    for index, record in enumerate(records):
+        label = _format_lc_label(record) if kind == "lc" else _raw_label(record)
+        inserts.append({
+            "x": 27.0,
+            "y": first + index * _RESULT_ICON_ROW_PITCH,
+            "text": label,
+            "font": "calibri",
+            "size": 8.0,
+            "max_width": _WIDE_LABEL_WIDTH,
+            "min_size": _MIN_LONG_LABEL_SIZE,
+        })
+    _insert_text_items(page, inserts)
+
+
+def _raw_label(record):
+    return str(record.get("cable_label") or record.get("cable_number") or "").strip()
+
+
 def _format_lc_label(record):
-    label = str(record.get("cable_label") or record.get("cable_number") or "").strip()
+    label = _raw_label(record)
     if label and not label.startswith("#"):
         label = f"#{label}"
     return label
@@ -729,7 +818,7 @@ def _queue_site_header_update(page, site, redacts, inserts):
         inserts.append({
             "x": 20.0,
             "y": 70.0,
-            "text": f"Site: {site}",
+            "text": f"Site:  {site}",
             "size": 8.0,
             "font": "calibri-bold",
             "max_width": 188.0,
@@ -755,7 +844,7 @@ def _queue_site_header_update(page, site, redacts, inserts):
     inserts.append({
         "x": 20.0,
         "y": baseline,
-        "text": f"Site: {site}",
+        "text": f"Site:  {site}",
         "size": font_size,
         "font": "calibri-bold",
         "max_width": 188.0,
@@ -858,11 +947,15 @@ def _queue_page_number_update(page, page_num, redacts, inserts):
             continue
         redacts.append(_expanded_rect(span["bbox"], 1.5, 1.0))
         baseline = span["origin"][1] if span.get("origin") else span["bbox"][3]
+        page_text = f"Page : {page_num}"
+        page_size = span["size"]
+        page_width = _text_width_for_insert("calibri", page_text, page_size)
+        page_x = min(float(span["bbox"][0]), 575.0 - page_width)
         inserts.append({
-            "x": span["bbox"][0],
+            "x": page_x,
             "y": baseline,
-            "text": f"Page : {page_num}",
-            "size": span["size"],
+            "text": page_text,
+            "size": page_size,
             "font": "calibri",
         })
         return

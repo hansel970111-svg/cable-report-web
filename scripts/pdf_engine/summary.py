@@ -115,6 +115,7 @@ def draw_lc_summary_boxes(page, top_y, site, pass_count, fail_count, total_lengt
 
     page.draw_rect(first, color=(0, 0, 0), width=1.0)
     page.draw_rect(second, color=(0, 0, 0), width=1.0)
+    media_icon_xref = _get_existing_media_icon_xref(page)
 
     rows = [
         (top_y, f"Total for Site: {site or ''}"),
@@ -125,12 +126,16 @@ def draw_lc_summary_boxes(page, top_y, site, pass_count, fail_count, total_lengt
         header_y = box_top + 10.0
         value_y = box_top + 25.0
 
-        _insert_lc_summary_text(page, 13.95, header_y, title, max_width=196.0)
+        _insert_lc_summary_text(page, 14.0, header_y, title, max_width=196.0)
         _insert_lc_summary_text(page, 214.0, header_y, "Pass")
         _insert_lc_summary_text(page, 334.0, header_y, "Fail")
         _insert_lc_summary_text(page, 464.0, header_y, "Length (m)")
 
-        _draw_lc_fx_icon(page, 29.0, box_top + 22.5)
+        if media_icon_xref:
+            icon_rect = fitz.Rect(25.0, box_top + 16.5, 37.0, box_top + 28.5)
+            page.insert_image(icon_rect, xref=media_icon_xref, keep_proportion=False)
+        else:
+            _draw_lc_fx_icon(page, 29.0, box_top + 22.5)
         _insert_lc_summary_text(page, 39.0, value_y, "Fiber", bold=False)
         _insert_lc_summary_text(page, 214.0, value_y, str(pass_count), bold=False)
         _insert_lc_summary_text(page, 334.0, value_y, str(fail_count), bold=False)
@@ -198,6 +203,16 @@ def _final_data_bottom_y(fields, filled_count, table_rect):
     return table_rect.y0 + 24.0
 
 
+def _get_existing_media_icon_xref(page):
+    for image in page.get_images(full=True):
+        if image[2:4] != (128, 128):
+            continue
+        xref = image[0]
+        if any(rect.x0 <= 35.0 for rect in page.get_image_rects(xref)):
+            return xref
+    return 0
+
+
 def _draw_media_icon(page, x, y, label, fill_color):
     page.draw_circle(fitz.Point(x, y), 5.8, color=(0.62, 0.62, 0.62), fill=fill_color, width=0.8)
     font_size = 3.6 if len(label) > 2 else 5.0
@@ -235,6 +250,7 @@ def draw_non_lc_summary_boxes(page, top_y, site, pass_count, fail_count, total_l
     media_name = "MPO" if is_mpo_template else "Copper"
     icon_text = "MPO" if is_mpo_template else "CU"
     icon_fill = (0.22, 0.55, 0.80) if is_mpo_template else (0.50, 0.34, 0.18)
+    media_icon_xref = _get_existing_media_icon_xref(page)
 
     rows = [
         (top_y, f"Total for Site: {site or ''}"),
@@ -245,12 +261,16 @@ def draw_non_lc_summary_boxes(page, top_y, site, pass_count, fail_count, total_l
         header_y = box_top + 10.0
         value_y = box_top + 25.0
 
-        _insert_summary_text(page, 13.95, header_y, title, max_width=196.0)
+        _insert_summary_text(page, 14.0, header_y, title, max_width=196.0)
         _insert_summary_text(page, 214.0, header_y, "Pass")
         _insert_summary_text(page, 334.0, header_y, "Fail")
         _insert_summary_text(page, 464.0, header_y, "Length (m)")
 
-        _draw_media_icon(page, 29.0, box_top + 22.5, icon_text, icon_fill)
+        if media_icon_xref:
+            icon_rect = fitz.Rect(25.0, box_top + 16.5, 37.0, box_top + 28.5)
+            page.insert_image(icon_rect, xref=media_icon_xref, keep_proportion=False)
+        else:
+            _draw_media_icon(page, 29.0, box_top + 22.5, icon_text, icon_fill)
         _insert_summary_text(page, 39.0, value_y, media_name, bold=False)
         _insert_summary_text(page, 214.0, value_y, str(pass_count), bold=False)
         _insert_summary_text(page, 334.0, value_y, str(fail_count), bold=False)
@@ -271,8 +291,7 @@ def _clear_summary_body(page):
 def _finish_empty_non_lc_summary_page(page, site, records, is_mpo_template):
     _clear_summary_body(page)
     pass_count, fail_count, total_length_str = _non_lc_summary_totals(records, is_mpo_template)
-    summary_top_y = 80.0 if site else 55.0
-    draw_non_lc_summary_boxes(page, summary_top_y, site, pass_count, fail_count, total_length_str, is_mpo_template)
+    draw_non_lc_summary_boxes(page, 55.0, site, pass_count, fail_count, total_length_str, is_mpo_template)
 
 
 def _finish_non_lc_summary_page(page, fields, filled_count, site, records, is_mpo_template):

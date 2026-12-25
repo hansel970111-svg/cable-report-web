@@ -1,5 +1,6 @@
 import {
   isBeforeWorkloadSheet,
+  isVerticalCablingSheetName,
   isWorkloadSheet,
   isYYBXWorkbook,
   normalizeCell,
@@ -25,7 +26,7 @@ function isNetworkColorCableType(value: unknown): boolean {
 function matchesLcCableType(value: unknown): boolean {
   const lower = normalizeLower(value);
   if (!lower || lower.includes('mpo') || isNetworkColorCableType(value)) return false;
-  return /(^|[^a-z0-9])lc([^a-z0-9]|$)/i.test(lower);
+  return /(^|[^a-z0-9])lc(?:mm|sm)?([^a-z0-9]|$)/i.test(lower);
 }
 
 export const lcStrategy = defineStrategy('LC', (context, limits) => {
@@ -37,13 +38,11 @@ export const lcStrategy = defineStrategy('LC', (context, limits) => {
       if (yybxWorkbook) return isBeforeWorkloadSheet(context, sheetName);
 
       return !sheetName.trim().startsWith('_')
-        && !sheetName.toLowerCase().includes('vertical cabling')
+        && !isVerticalCablingSheetName(sheetName)
         && !isWorkloadSheet(sheetName);
     },
     typeMatcher: matchesLcCableType,
     generatedCableNo: sequence => String(sequence),
-    replaceConstantExplicitCableNo: true,
-    requirePositiveLength: true,
     expandOdfSegments: true,
     sortByCableNumber: true,
   });

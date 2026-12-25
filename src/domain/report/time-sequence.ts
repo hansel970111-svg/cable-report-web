@@ -1,8 +1,13 @@
 import {
   formatReportDateTime,
+  isOutsideWorkingHoursReportDateTime,
+  isWeekendReportDateTime,
+  localDateToWallClockUtcMs,
   parseReportDateTime,
+  reportDateTimeToUtcMs,
   type ReportDateTimeParts,
 } from './date-time';
+import type { CableRecord } from './model';
 import type { RandomSource } from './random-source';
 
 type WorkingTime = {
@@ -13,6 +18,8 @@ type WorkingTime = {
   minute: number;
   second: number;
 };
+
+type CalendarDate = Pick<WorkingTime, 'year' | 'month' | 'day'>;
 
 function toWorkingTime(parts: ReportDateTimeParts): WorkingTime {
   let hour = parts.hour % 12;
@@ -26,24 +33,64 @@ function formatWorkingTime(value: WorkingTime): string {
   return formatReportDateTime({ ...value, hour, ampm });
 }
 
-function toDate(value: Pick<WorkingTime, 'year' | 'month' | 'day'>): Date {
-  return new Date(value.year, value.month - 1, value.day);
+function toUtcDate(value: CalendarDate): Date {
+  return new Date(Date.UTC(value.year, value.month - 1, value.day));
 }
 
-function nextWorkingDate(value: Pick<WorkingTime, 'year' | 'month' | 'day'>) {
-  const date = toDate(value);
-  do {
-    date.setDate(date.getDate() + 1);
-  } while (date.getDay() === 0 || date.getDay() === 6);
+function fromUtcDate(date: Date): CalendarDate {
   return {
-    year: date.getFullYear(),
-    month: date.getMonth() + 1,
-    day: date.getDate(),
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
   };
 }
 
+function isWeekendDate(value: CalendarDate): boolean {
+  const dayOfWeek = toUtcDate(value).getUTCDay();
+  return dayOfWeek === 0 || dayOfWeek === 6;
+}
+
+export function normalizeToNearestPriorWeekday(date: Date): Date {
+  const normalized = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+  while (normalized.getDay() === 0 || normalized.getDay() === 6) {
+    normalized.setDate(normalized.getDate() - 1);
+  }
+  return normalized;
+}
+
+export function defaultStartingDateTime(now: Date = new Date()): string {
+  const weekday = normalizeToNearestPriorWeekday(now);
+  return formatReportDateTime({
+    day: weekday.getDate(),
+    month: weekday.getMonth() + 1,
+    year: weekday.getFullYear(),
+    hour: 9,
+    minute: 0,
+    second: 0,
+    ampm: 'AM',
+  });
+}
+
+function addCalendarDays(value: CalendarDate, days: number): CalendarDate {
+  const date = toUtcDate(value);
+  date.setUTCDate(date.getUTCDate() + days);
+  return fromUtcDate(date);
+}
+
+function nextWorkingDate(value: CalendarDate): CalendarDate {
+  const date = toUtcDate(value);
+  do {
+    date.setUTCDate(date.getUTCDate() + 1);
+  } while (date.getUTCDay() === 0 || date.getUTCDay() === 6);
+  return fromUtcDate(date);
+}
+
 function startOfPeriod(
-  date: Pick<WorkingTime, 'year' | 'month' | 'day'>,
+  date: CalendarDate,
   hour: number,
   random: RandomSource,
 ): WorkingTime {
@@ -55,7 +102,13 @@ function startOfPeriod(
   };
 }
 
-function moveIntoWorkingHours(value: WorkingTime, random: RandomSource): WorkingTime {
+function moveSubsequentIntoWorkingHours(
+  value: WorkingTime,
+  random: RandomSource,
+): WorkingTime {
+  if (isWeekendDate(value)) {
+    return startOfPeriod(nextWorkingDate(value), 9, random);
+  }
   const timeInMinutes = value.hour * 60 + value.minute;
   if (timeInMinutes < 9 * 60) {
     return startOfPeriod(value, 9, random);
@@ -70,18 +123,44 @@ function moveIntoWorkingHours(value: WorkingTime, random: RandomSource): Working
 }
 
 function addInterval(value: WorkingTime, seconds: number): WorkingTime {
-  const next = { ...value, second: value.second + seconds };
-  while (next.second >= 60) {
-    next.second -= 60;
-    next.minute += 1;
+  let second = value.second + seconds;
+  let minute = value.minute;
+  let hour = value.hour;
+  let carryDays = 0;
+
+  while (second >= 60) {
+    second -= 60;
+    minute += 1;
   }
-  while (next.minute >= 60) {
-    next.minute -= 60;
-    next.hour += 1;
+  while (minute >= 60) {
+    minute -= 60;
+    hour += 1;
   }
-  return next;
+  while (hour >= 24) {
+    hour -= 24;
+    carryDays += 1;
+  }
+
+  const nextDate = carryDays > 0 ? addCalendarDays(value, carryDays) : value;
+  return {
+    year: nextDate.year,
+    month: nextDate.month,
+    day: nextDate.day,
+    hour,
+    minute,
+    second,
+  };
 }
 
+/**
+ * Generates monotonically increasing test timestamps starting at the exact
+ * specified startingDateTime.
+ *
+ * The first entry (index 0) is NEVER silently shifted for off-hours, weekends,
+ * cross-day boundaries, or local DST transitions. Subsequent entries (index >= 1)
+ * advance by 50–90 seconds and resume the weekday working-hours schedule
+ * (09:00–12:00, 13:00–18:00, Mon–Fri).
+ */
 export function generateWorkingTimes(
   startingDateTime: string,
   count: number,
@@ -92,21 +171,97 @@ export function generateWorkingTimes(
   const parsed = parseReportDateTime(startingDateTime);
   if (!parsed) return [];
 
-  let current = moveIntoWorkingHours(toWorkingTime(parsed), random);
+  let current = toWorkingTime(parsed);
   const times = [formatWorkingTime(current)];
 
   for (let index = 1; index < count; index += 1) {
     const interval = Math.floor(random.next() * 41) + 50;
-    current = addInterval(current, interval);
-
-    if (current.hour >= 24) {
-      current = startOfPeriod(nextWorkingDate(current), 9, random);
-    } else {
-      current = moveIntoWorkingHours(current, random);
-    }
-
+    current = moveSubsequentIntoWorkingHours(addInterval(current, interval), random);
     times.push(formatWorkingTime(current));
   }
 
   return times;
+}
+
+export type ScheduleWarningCode =
+  | 'OFF_HOURS_OR_WEEKEND_START'
+  | 'LATER_THAN_GENERATION_TIME'
+  | 'MIXED_TIME_SOURCE_CONFLICT';
+
+export type ScheduleWarning = {
+  code: ScheduleWarningCode;
+  message: string;
+};
+
+/**
+ * Assesses schedule boundary warnings that require explicit operator confirmation
+ * before exporting a PDF report (off-hours/weekend start, timestamps later than
+ * current clock, or mixed imported vs generated sources with ordering conflict).
+ */
+export function assessScheduleWarnings(
+  startingDateTime: string,
+  records: readonly Pick<CableRecord, 'dateTime' | 'timeSource' | 'timeAnchor'>[],
+  now: Date = new Date(),
+): ScheduleWarning[] {
+  if (records.length === 0) return [];
+  const warnings: ScheduleWarning[] = [];
+
+  const hasGenerated = records.some(record => record.timeSource !== 'imported' && record.timeSource !== 'imported-invalid');
+  const hasImported = records.some(record => record.timeSource === 'imported');
+
+  if (hasGenerated && parseReportDateTime(startingDateTime)) {
+    const weekend = isWeekendReportDateTime(startingDateTime);
+    const offHours = isOutsideWorkingHoursReportDateTime(startingDateTime);
+    if (weekend || offHours) {
+      warnings.push({
+        code: 'OFF_HOURS_OR_WEEKEND_START',
+        message: weekend
+          ? `指定起始时间（${startingDateTime}）位于周末：首条将精确保留该时间，后续排程将顺延至下一工作日 09:00 后。`
+          : `指定起始时间（${startingDateTime}）位于非常规工作时段（09:00–12:00 / 13:00–18:00 外）：首条将精确保留该时间，后续排程将按工作日时段递增。`,
+      });
+    }
+  }
+
+  const nowWallClockMs = localDateToWallClockUtcMs(now);
+  let latestFuture: string | null = null;
+  let latestFutureMs = nowWallClockMs;
+  let prevMs: number | null = null;
+  let hasOrderInversion = false;
+
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    const ms = reportDateTimeToUtcMs(record.dateTime);
+    if (ms === null) continue;
+    if (ms > latestFutureMs) {
+      latestFutureMs = ms;
+      latestFuture = record.dateTime;
+    }
+    if (prevMs !== null && ms < prevMs) {
+      hasOrderInversion = true;
+    }
+    prevMs = ms;
+  }
+
+  if (latestFuture !== null) {
+    warnings.push({
+      code: 'LATER_THAN_GENERATION_TIME',
+      message: `记录中存在晚于当前系统生成时刻的测试时间（最晚 ${latestFuture}），请核对日期/时区语义后再导出。`,
+    });
+  }
+
+  if (hasImported && hasGenerated) {
+    warnings.push({
+      code: 'MIXED_TIME_SOURCE_CONFLICT',
+      message: hasOrderInversion
+        ? '当前草稿同时包含源表导入时间与排程生成时间，且记录间存在时间倒序；请核对或点击“用起始时间重排全部记录”。'
+        : '当前草稿同时包含源表导入时间与排程生成时间，请确认时间来源一致后再导出。',
+    });
+  } else if (hasOrderInversion) {
+    warnings.push({
+      code: 'MIXED_TIME_SOURCE_CONFLICT',
+      message: '当前草稿中的记录测试时间存在倒序，请核对或点击“用起始时间重排全部记录”。',
+    });
+  }
+
+  return warnings;
 }

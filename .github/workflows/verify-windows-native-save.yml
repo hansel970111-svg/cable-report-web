@@ -1,0 +1,92 @@
+name: Verify Windows Native Install & Save As
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optional Desktop packaged E2E run ID whose Windows installer should be verified directly
+        required: false
+        type: string
+  push:
+    branches:
+      - "verify/win-native-*"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-windows-native-save:
+    name: Native Windows NSIS install & Save As real test
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+
+      - name: Install frozen uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.28"
+          enable-cache: false
+
+      - name: Set up exact managed Python
+        run: node scripts/setup-ci-python.mjs 3.12.13
+
+      - name: Install Node dependencies
+        shell: pwsh
+        run: corepack pnpm@9.15.9 --config.node-linker=hoisted --config.virtual-store-dir=.pnpm install --frozen-lockfile
+
+      - name: Install hash-locked Python dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
+          python -m pip check
+
+      - name: Download Windows installer from verified Desktop packaged E2E run
+        if: ${{ inputs.run_id != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUN_ID -notmatch '^[0-9]+$') { throw "Invalid run_id: $($env:RUN_ID)" }
+          New-Item -ItemType Directory -Force release | Out-Null
+          gh run download $env:RUN_ID --repo $env:GITHUB_REPOSITORY --name Cable-Report-Generator-Windows --dir release
+          Get-ChildItem -Path release | Select-Object Name, Length
+
+      - name: Build Windows NSIS installer when no run_id was supplied
+        if: ${{ inputs.run_id == '' }}
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/verify-dependency-policy.mjs
+          python scripts/verify_python_locks.py
+          corepack pnpm@9.15.9 check:fast
+          corepack pnpm@9.15.9 test:python
+          corepack pnpm@9.15.9 desktop:dist:win
+          node scripts/verify-desktop-package.mjs win
+          node scripts/check-package-size.mjs win
+          corepack pnpm@9.15.9 test:e2e:win
+
+      - name: Run native Windows NSIS install, launch/restart, and Save As dialog real test
+        shell: pwsh
+        env:
+          PYTHON_CMD: python
+        run: node scripts/verify-windows-native-save.mjs --evidence-dir artifacts/windows-native-save
+
+      - name: Upload sanitized native Windows verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cable-Report-Windows-Native-Save-Evidence
+          path: artifacts/windows-native-save/**
+          if-no-files-found: warn

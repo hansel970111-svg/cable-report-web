@@ -101,6 +101,7 @@ test('desktop package verification rejects a packaged tree without the runtime v
       join(appSourceDir, 'next-build', 'standalone', 'next-build', 'static'),
       join(resourcesDir, 'assets'),
       join(resourcesDir, 'bin'),
+      join(resourcesDir, 'licenses'),
     ];
     await Promise.all(directories.map(directory => mkdir(directory, { recursive: true })));
 
@@ -124,6 +125,7 @@ test('desktop package verification rejects a packaged tree without the runtime v
       [join(resourcesDir, 'assets', 'M138-DE46-OOB-Cat5e.pdf'), ''],
       [join(resourcesDir, 'assets', 'M138-DE46-D-P-cross-LC.pdf'), ''],
       [join(resourcesDir, 'assets', 'M138-DE46-P-A-MPO.pdf'), ''],
+      [join(resourcesDir, 'licenses', 'Carlito-OFL.txt'), 'SIL Open Font License 1.1'],
     ];
     await Promise.all(files.map(([filePath, contents]) => writeFile(filePath, contents)));
     await createPackage(appSourceDir, appAsarPath);
@@ -162,6 +164,19 @@ test('desktop package verification rejects a packaged tree without the runtime v
       `${completeResult.stdout}\n${completeResult.stderr}`,
     ).toBe(0);
     expect(completeResult.stdout).toContain('mac package structure looks good');
+
+    await rm(join(resourcesDir, 'licenses', 'Carlito-OFL.txt'), { force: true });
+    const missingLicenseResult = spawnSync(
+      process.execPath,
+      ['scripts/verify-desktop-package.mjs', 'mac'],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, COZE_WORKSPACE_PATH: workspace },
+        encoding: 'utf8',
+      },
+    );
+    expect(missingLicenseResult.status).toBe(1);
+    expect(missingLicenseResult.stderr).toContain('external license directory');
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

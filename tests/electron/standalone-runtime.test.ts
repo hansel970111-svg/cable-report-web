@@ -96,6 +96,7 @@ test('Electron main uses the guarded loader only for packaged standalone startup
   const source = readFileSync('electron/main.cjs', 'utf8');
 
   expect(source).toContain("require('./standalone-runtime.cjs')");
+  expect(source).toContain('process.chdir(resourcesRoot);');
   expect(source).toMatch(
     /if \(app\.isPackaged\) \{\s*loadPackagedStandalone\(standaloneServerPath\);\s*\} else \{\s*require\(standaloneServerPath\);\s*\}/,
   );

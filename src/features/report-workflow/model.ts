@@ -1,10 +1,16 @@
-import type { CableType, ReportDraft } from '@/domain/report/model';
+import type {
+  CableRecordTimeAnchor,
+  CableType,
+  ReportDraft,
+} from '@/domain/report/model';
+import type { ImportIntegrity } from '@/features/import-excel/contracts';
 
 export type WorkflowSelection = {
   file: File | null;
   cableType: CableType;
   site: string;
   startingDateTime: string;
+  includeHiddenSheets?: boolean;
 };
 
 export type WorkflowState =
@@ -22,6 +28,7 @@ export type WorkflowState =
   | {
       status: 'error';
       phase: 'import' | 'generate' | 'save';
+      integrity?: ImportIntegrity;
       message: string;
       retryable: boolean;
     };
@@ -31,6 +38,7 @@ export type WorkflowModel = {
   selection: WorkflowSelection;
   state: WorkflowState;
   recoverableDraft: ReportDraft | null;
+  draftIntegrity?: ImportIntegrity;
   announcement: string | null;
 };
 
@@ -40,29 +48,42 @@ export type DraftChange =
       kind: 'starting-date-time';
       value: string;
       dateTimes: readonly string[];
+      timeAnchors?: readonly (CableRecordTimeAnchor | undefined)[];
+      markAllGenerated?: boolean;
     }
+  | { kind: 'date-time'; id: string; value: string }
   | {
       kind: 'cable-labels';
       values: ReadonlyMap<string, string>;
+      lengths?: ReadonlyMap<string, number>;
+      deletedIds?: ReadonlySet<string>;
+    }
+  | {
+      kind: 'lengths';
+      values: ReadonlyMap<string, number>;
+      announcement?: string;
     }
   | { kind: 'delete'; id: string };
 
 export type WorkflowAction =
   | {
       type: 'selection/changed';
-      patch: Partial<Pick<WorkflowSelection, 'file' | 'cableType'>>;
+      patch: Partial<Pick<WorkflowSelection, 'file' | 'cableType' | 'includeHiddenSheets'>>;
     }
   | { type: 'draft/changed'; change: DraftChange }
   | { type: 'error/dismissed' }
   | { type: 'import/started'; requestId: string; revision: number }
   | {
       type: 'import/succeeded';
+      integrity?: ImportIntegrity;
+      lengthWarnings?: string[];
       requestId: string;
       revision: number;
       draft: ReportDraft;
     }
   | {
       type: 'import/failed';
+      integrity?: ImportIntegrity;
       requestId: string;
       revision: number;
       message: string;

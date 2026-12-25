@@ -3,8 +3,20 @@ import {
   buildLimit,
   cableNumberFromCableLabel,
   isYellowCat5eType,
+  type VerticalLabelFormat,
 } from './cable-rules';
-import type { CableImportRow, CableRecord, CableType } from './model';
+import {
+  classifyImportedDateTime,
+  isValidReportDateTime,
+} from './date-time';
+import type {
+  CableImportRow,
+  CableRecord,
+  CableRecordTimeAnchor,
+  CableRecordTimeSource,
+  CableTimeIssue,
+  CableType,
+} from './model';
 import type { RandomSource } from './random-source';
 import { generateWorkingTimes } from './time-sequence';
 
@@ -12,6 +24,7 @@ export type RecordIdFactory = (row: CableImportRow, index: number) => string;
 
 export type MapImportedRowsOptions = {
   cableType: CableType;
+  verticalLabelFormat?: VerticalLabelFormat;
   startingDateTime: string;
   random: RandomSource;
   idFactory: RecordIdFactory;
@@ -43,27 +56,79 @@ export function mapImportedRows(
   );
 
   return rows.map((row, index) => {
+    const hasLengthIssue = row.lengthIssue !== undefined;
     const baseLength = row.length ?? 19;
-    const length = Number((baseLength * (0.97 + options.random.next() * 0.06)).toFixed(1));
+    const length = hasLengthIssue
+      ? 0
+      : Math.max(
+          0.1,
+          Number((baseLength * (0.97 + options.random.next() * 0.06)).toFixed(1)),
+        );
     const highMargin = options.random.next() < 0.8;
     const nextMargin = Number(((highMargin ? 11 : 9) + options.random.next() * 2).toFixed(1));
-    const cableLabel = buildCableLabel(row, options.cableType);
+    const cableLabel = buildCableLabel(row, options.cableType, options.verticalLabelFormat);
     const cableNumber = options.cableType === 'Cat 5e'
       || options.cableType === 'Cat 5e (Vertical Cabling)'
       ? cableNumberFromCableLabel(cableLabel, options.cableType)
       : normalizeCableNumber(row.cableNumber, options.cableType);
+
+    const importedDateTime = row.dateTime?.trim() ?? '';
+    const rawDateTime = row.rawDateTime?.trim() || undefined;
+    let dateTime: string;
+    let timeSource: CableRecordTimeSource;
+    let timeAnchor: CableRecordTimeAnchor | undefined;
+    let timeIssue: CableTimeIssue | undefined = row.timeIssue;
+
+    if (importedDateTime.length > 0) {
+      if (isValidReportDateTime(importedDateTime) && !timeIssue) {
+        dateTime = importedDateTime;
+        timeSource = 'imported';
+      } else {
+        const classified = classifyImportedDateTime(importedDateTime);
+        if (classified.status === 'valid' && !timeIssue) {
+          dateTime = classified.normalized;
+          timeSource = 'imported';
+        } else {
+          dateTime = importedDateTime;
+          timeSource = 'imported-invalid';
+          timeIssue ??= classified.status === 'valid'
+            ? undefined
+            : {
+                code: classified.code,
+                message: classified.message,
+                rawValue: rawDateTime ?? importedDateTime,
+              };
+        }
+      }
+    } else {
+      dateTime = generatedTimes[index];
+      timeSource = 'generated';
+      timeAnchor = index === 0 ? 'specified-start' : 'scheduled';
+    }
+
+    const isImportedInstrumentResult =
+      row.resultSource === 'imported' && row.importedResult !== undefined;
+    const result: 'PASS' | 'FAIL' = isImportedInstrumentResult
+      ? row.importedResult!
+      : options.cableType === 'Cat 5e' && isYellowCat5eType(row.cableTypeText)
+        ? 'FAIL'
+        : 'PASS';
 
     return {
       id: options.idFactory(row, index),
       cableLabel,
       cableNumber,
       limit: buildLimit(row, options.cableType),
-      result: options.cableType === 'Cat 5e' && isYellowCat5eType(row.cableTypeText)
-        ? 'FAIL'
-        : 'PASS',
+      result,
+      ...(isImportedInstrumentResult ? { resultSource: 'imported' as const } : {}),
       length,
+      ...(row.lengthIssue ? { lengthIssue: row.lengthIssue } : {}),
       nextMargin,
-      dateTime: row.dateTime?.trim() || generatedTimes[index],
+      dateTime,
+      ...(rawDateTime ? { rawDateTime } : {}),
+      ...(timeIssue ? { timeIssue } : {}),
+      timeSource,
+      ...(timeAnchor ? { timeAnchor } : {}),
     };
   });
 }

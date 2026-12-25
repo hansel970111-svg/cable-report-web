@@ -80,4 +80,24 @@ describe('createRecordDraftStore', () => {
     expect(first).toHaveBeenCalledOnce();
     expect(second).toHaveBeenCalledTimes(2);
   });
+
+  it('tracks only edited deltas lazily without populating unmodified records', () => {
+    const store = createRecordDraftStore();
+    expect(store.get('record-1')).toBeUndefined();
+    expect(store.getLength('record-1')).toBeUndefined();
+    expect(store.dirtyLabelSnapshot().size).toBe(0);
+    expect(store.dirtyLengthSnapshot().size).toBe(0);
+
+    store.set('record-42', '#EDITED-42');
+    store.setLength('record-99', '12.5');
+
+    expect(store.dirtyLabelSnapshot()).toEqual(new Map([['record-42', '#EDITED-42']]));
+    expect(store.dirtyLengthSnapshot()).toEqual(new Map([['record-99', '12.5']]));
+    expect(store.snapshot()).toEqual(new Map([['record-42', '#EDITED-42']]));
+    expect(store.lengthSnapshot()).toEqual(new Map([['record-99', '12.5']]));
+
+    store.clear();
+    expect(store.dirtyLabelSnapshot().size).toBe(0);
+    expect(store.dirtyLengthSnapshot().size).toBe(0);
+  });
 });

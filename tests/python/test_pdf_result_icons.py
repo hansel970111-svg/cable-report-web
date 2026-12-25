@@ -323,8 +323,10 @@ def test_pass_and_fail_result_icons_are_rendered(
     assert result.records == len(records)
 
     with fitz.open(output) as document:
-        assert document.page_count == 1
+        expected_pages = 2 if kind in {"cat5e", "mpo"} else 1
+        assert document.page_count == expected_pages
         page = document[0]
+        summary_page = document[-1]
         pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
         page_image = Image.frombytes("RGB", [pixmap.width, pixmap.height], pixmap.samples)
 
@@ -337,8 +339,8 @@ def test_pass_and_fail_result_icons_are_rendered(
         assert fail_green <= 10, f"{kind} FAIL icon still contains PASS green: green={fail_green}"
         _assert_fail_icon_design(_render_icon_crop(page, fail_rect), kind)
 
-        assert _summary_has_count(page, "Pass", 1), f"{kind} summary does not show Pass = 1"
-        assert _summary_has_count(page, "Fail", 1), f"{kind} summary does not show Fail = 1"
+        assert _summary_has_count(summary_page, "Pass", 1), f"{kind} summary does not show Pass = 1"
+        assert _summary_has_count(summary_page, "Fail", 1), f"{kind} summary does not show Fail = 1"
 
 
 def test_cat5e_three_digit_console_label_renders_with_fail_icon(tmp_path: Path) -> None:
@@ -399,8 +401,8 @@ def test_cat5e_three_digit_console_label_renders_with_fail_icon(tmp_path: Path) 
             _render_icon_crop(page, fail_rect),
             "cat5e console",
         )
-        assert _summary_has_count(page, "Pass", 1)
-        assert _summary_has_count(page, "Fail", 1)
+        assert _summary_has_count(document[-1], "Pass", 1)
+        assert _summary_has_count(document[-1], "Fail", 1)
 
 
 def test_lc_data_page_renders_failed_result_icon(tmp_path: Path) -> None:

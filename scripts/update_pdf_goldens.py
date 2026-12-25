@@ -37,9 +37,9 @@ _CLI_AUTHORIZATION = object()
 
 
 def _assert_generation_environment() -> None:
-    if EMBED_INSERT_FONTS is not False:
+    if EMBED_INSERT_FONTS is not True:
         raise AssertionError(
-            "CABLE_REPORT_EMBED_INSERT_FONTS must be unset/false for canonical PDF goldens"
+            "CABLE_REPORT_EMBED_INSERT_FONTS must not be disabled for canonical PDF goldens"
         )
 
 
