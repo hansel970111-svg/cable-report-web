@@ -299,33 +299,30 @@ function Set-SaveDialogFilePath($SaveDialog, [string]$FilePath) {
     [void][Win32Native]::SetForegroundWindow($dlgHwnd)
   }
 
-  $method = ''
-  $vpObj = $null
-  if ($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
-    $vp = [System.Windows.Automation.ValuePattern]$vpObj
-    $vp.SetValue($FilePath)
-    $method = 'ValuePattern.SetValue'
-    Start-Sleep -Milliseconds 120
-    if ($vp.Current.Value -ne $FilePath) {
-      $editHwnd = [IntPtr]$edit.Current.NativeWindowHandle
-      [void][Win32Native]::SendMessageW($editHwnd, [Win32Native]::WM_SETTEXT, [IntPtr]::Zero, $FilePath)
-      $method = 'SendMessageW:WM_SETTEXT'
-    }
-  } else {
-    $editHwnd = [IntPtr]$edit.Current.NativeWindowHandle
-    [void][Win32Native]::SendMessageW($editHwnd, [Win32Native]::WM_SETTEXT, [IntPtr]::Zero, $FilePath)
-    $method = 'SendMessageW:WM_SETTEXT'
-  }
+  # Use Unicode clipboard paste into the focused native Edit control so Vista+
+  # IFileSaveDialog ComboBoxEx receives real EN_CHANGE/CBN_EDITCHANGE events
+  # and works identically for Chinese characters and spaces.
+  $edit.SetFocus()
   Start-Sleep -Milliseconds 150
+  [System.Windows.Forms.Clipboard]::SetText($FilePath, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+  [System.Windows.Forms.SendKeys]::SendWait('^a')
+  Start-Sleep -Milliseconds 80
+  [System.Windows.Forms.SendKeys]::SendWait('^v')
+  Start-Sleep -Milliseconds 250
+  $method = 'Clipboard:Ctrl+A,Ctrl+V'
 
   # Verify actual value in native Edit control
   $actualValue = ''
+  $vpObj = $null
   if ($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpObj)) {
     $actualValue = ([System.Windows.Automation.ValuePattern]$vpObj).Current.Value
   } else {
     $sb = New-Object System.Text.StringBuilder 2048
     [void][Win32Native]::GetWindowTextW([IntPtr]$edit.Current.NativeWindowHandle, $sb, 2048)
     $actualValue = $sb.ToString()
+  }
+  if ($actualValue -ne $FilePath) {
+    throw "Native Save As File Name Edit control value mismatch: expected '$FilePath', actual '$actualValue'"
   }
   return @{
     method = $method

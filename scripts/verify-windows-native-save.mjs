@@ -71,6 +71,7 @@ async function runDriver(config, tempDir, tag) {
     const child = spawn(
       'powershell.exe',
       [
+        '-STA',
         '-NoProfile',
         '-ExecutionPolicy',
         'Bypass',
