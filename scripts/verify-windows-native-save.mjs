@@ -491,11 +491,16 @@ async function main() {
       const state = await api.getUpdateState();
       return { hasBridge: Boolean(api), state };
     });
-    if (!updaterState.hasBridge || updaterState.state?.supported !== true) {
-      throw new Error(`Expected installed Windows app to expose supported updater bridge: ${JSON.stringify(updaterState)}`);
+    if (
+      !updaterState.hasBridge
+      || !updaterState.state
+      || updaterState.state.phase === 'unsupported'
+      || updaterState.state.currentVersion !== pkgJson.version
+    ) {
+      throw new Error(`Expected installed Windows app to expose supported updater bridge for ${pkgJson.version}: ${JSON.stringify(updaterState)}`);
     }
     evidence.updaterBridgeCheck = updaterState;
-    console.log(`[win-native-save] Installed app ready (PID=${electronProc.pid}), updater supported=${updaterState.state.supported}, version=${updaterState.state.currentVersion}`);
+    console.log(`[win-native-save] Installed app ready (PID=${electronProc.pid}), updater phase=${updaterState.state.phase}, version=${updaterState.state.currentVersion}`);
 
     // Prepare directories for real Save As scenarios
     const normalDir = path.join(options.testRoot, 'normal');
