@@ -674,15 +674,7 @@ try {
         $outcome = 'electron-received-path'
         break
       }
-      $secondary = $null
-      foreach ($d in $dialogs) {
-        try {
-          if ($d.Current.NativeWindowHandle -ne $saveDialogHwnd) {
-            $secondary = $d
-            break
-          }
-        } catch {}
-      }
+      $secondary = Find-ChildOrSecondaryDialog $targetPid $saveDialogHwnd 200
       if ($null -ne $secondary) {
         Start-Sleep -Milliseconds 250
         if ($cfg.secondaryScreenshotPath) {
@@ -691,9 +683,9 @@ try {
         $errTitle = [string]$secondary.Current.Name
         $errTexts = Get-DialogTexts $secondary
         $errBtns = Get-ButtonsInfo $secondary
-        $okBtn = Find-ButtonByMatches $errBtns @('CommandButton_1', '1', '2') @('^(&?OK|&?确定|&?Yes|&?是|&?Cancel|&?取消)$')
-        if ($null -ne $okBtn) {
-          [void](Click-ButtonNonBlocking $okBtn.element)
+        $dismissBtn = Find-ButtonByMatches $errBtns @('CommandButton_7', '7', 'CommandButton_1', '1', '2') @('^(&?No|&?否|&?OK|&?确定|&?Cancel|&?取消)$')
+        if ($null -ne $dismissBtn) {
+          [void](Click-ButtonNonBlocking $dismissBtn.element)
           Start-Sleep -Milliseconds 300
         }
         $refreshedSave = Find-SaveAsDialog $targetPid 3000
