@@ -18,7 +18,7 @@ import {
   type VerticalColumnProfile,
 } from '../column-detection';
 import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
-import { readLength } from '../cable-length';
+import { readLengthEntry } from '../cable-length';
 import { conflict } from '../link-evidence';
 import { destinationPort, endpointIdentity, isRackStatus, RiserEvidence } from '../vertical-evidence';
 import { ImportExcelError, toImportExcelApiFailure } from '../errors';
@@ -236,10 +236,13 @@ export const verticalCablingStrategy = defineStrategy(
 
         detectedColumns ??= detectedVerticalColumns(columns);
         let length: number | null = null;
+        let lengthMode: CableImportRow['lengthMode'];
         let lengthIssue: CableLengthIssue | undefined;
         try {
-          length = readLength(row, columns.lengthCols, 'firstNumeric', columns.headers,
+          const reading = readLengthEntry(row, columns.lengthCols, 'firstNumeric', columns.headers,
             { sheetName, rowNumber, firstColumn, worksheet, decimalSeparators });
+          length = reading.metres;
+          lengthMode = reading.lengthMode;
         } catch (error) {
           if (!(error instanceof ImportExcelError)) throw error;
           const issue = toLengthIssue(error);
@@ -281,6 +284,7 @@ export const verticalCablingStrategy = defineStrategy(
             cableNumber: `${cableBase}-${expansionIndex + 1}`,
             cableTypeText,
             length,
+            ...(lengthMode ? { lengthMode } : {}),
             ...(lengthIssue ? { lengthIssue } : {}),
             dateTime: dateTimeEntry.dateTime,
             ...(dateTimeEntry.rawDateTime ? { rawDateTime: dateTimeEntry.rawDateTime } : {}),

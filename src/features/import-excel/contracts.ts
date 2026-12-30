@@ -1,6 +1,8 @@
 import type * as XLSX from 'xlsx';
 
-import type { CableImportRow, ImportRule } from '@/domain/report/model';
+import type { CableImportRow, CableType, ImportRule } from '@/domain/report/model';
+
+export const SINGLE_TEMPLATE_SHEET = 'CAREGE 布线';
 
 export const IMPORT_LIMITS = {
   maxBytes: 25 * 1024 * 1024,
@@ -38,9 +40,16 @@ export type ImportSheetCheck = {
 
 export type ImportIntegrity = { sheets: ImportSheetCheck[] };
 
+export type TemplateProject = {
+  site: string;
+  cableType: CableType;
+  startingDateTime?: string;
+};
+
 export type ImportExcelResult = {
   rows: CableImportRow[];
   metadata: {
+    templateProject?: TemplateProject;
     integrity?: ImportIntegrity;
     sheetNames: string[];
     lengthWarnings?: string[];

@@ -4,7 +4,7 @@ import { TriangleAlert } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
-import type { ImportIntegrity } from '@/features/import-excel/contracts';
+import { SINGLE_TEMPLATE_SHEET, type ImportIntegrity } from '@/features/import-excel/contracts';
 
 type Sheet = ImportIntegrity['sheets'][number];
 type Issue = Sheet['issues'][number];
@@ -50,7 +50,7 @@ function location(issue: Issue): string {
   ].filter(Boolean).join(' · ') || '工作表';
 }
 
-function SheetReview({ sheet }: { sheet: Sheet }) {
+function SheetCounts({ sheet }: { sheet: Sheet }) {
   const counts = [
     ['识别行', sheet.recognized],
     ['展开数', sheet.expanded],
@@ -61,13 +61,26 @@ function SheetReview({ sheet }: { sheet: Sheet }) {
     ...(sheet.linked ? [['已关联（不重计）', sheet.linked] as const] : []),
     ...(sheet.inactive ? [['空分段槽', sheet.inactive] as const] : []),
   ] as const;
+  return (
+    <dl className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+      {counts.map(([label, count]) => (
+        <div key={label} className="flex gap-1">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="font-semibold">{count}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function SheetReview({ sheet }: { sheet: Sheet }) {
   const visibilityLabel = sheet.visibility === 'veryHidden'
     ? '深度隐藏'
     : sheet.visibility === 'hidden'
       ? '隐藏表'
       : null;
   return (
-    <article aria-label={sheet.sheetName} className="space-y-2 py-3">
+    <article aria-label={sheet.sheetName} className="space-y-2 py-2 last:pb-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-semibold">{sheet.sheetName}</h3>
@@ -77,14 +90,7 @@ function SheetReview({ sheet }: { sheet: Sheet }) {
             </span>
           )}
         </div>
-        <dl className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-          {counts.map(([label, count]) => (
-            <div key={label} className="flex gap-1">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="font-semibold">{count}</dd>
-            </div>
-          ))}
-        </dl>
+        <SheetCounts sheet={sheet} />
       </div>
       {sheet.issues.length > 0 && (
         <PagedList label={sheet.sheetName + '异常明细'} items={sheet.issues}>
@@ -120,16 +126,24 @@ export const ImportIntegrityPanel = memo(function ImportIntegrityPanel({
   const repairable = sheets.some(sheet => (sheet.needsRepair ?? 0) > 0);
   const unmatched = sheets.some(sheet => sheet.unmatched > 0);
   const needsReview = partial || repairable || unmatched || sheets.some(sheet => sheet.issues.length || sheet.omitted);
+  const compact = !failed && !needsReview && sheets.length === 1
+    && sheets[0].sheetName === SINGLE_TEMPLATE_SHEET
+    && (sheets[0].visibility ?? 'visible') === 'visible';
   return (
     <section
       aria-label="导入核对"
-      className="my-4 rounded-xl border bg-card px-4 py-3 text-sm [overflow-wrap:anywhere]"
+      className="mt-3 rounded-xl border bg-card px-4 py-2.5 text-sm [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-base font-semibold">导入核对</h2>
-        <span className="text-muted-foreground">
-          共 {sheets.length} 张工作表 · 仅统计 Excel 导入情况，不代表仪器实测结果。
-        </span>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="text-base font-semibold">导入核对</h2>
+          <span className="text-muted-foreground">共 {sheets.length} 张工作表</span>
+        </div>
+        {compact && (
+          <article aria-label={sheets[0].sheetName}>
+            <SheetCounts sheet={sheets[0]} />
+          </article>
+        )}
       </div>
       {failed ? (
         <p className="mt-2 font-medium text-destructive">
@@ -147,17 +161,19 @@ export const ImportIntegrityPanel = memo(function ImportIntegrityPanel({
                 : '部分工作表有导入说明，请核对下列明细。'}
         </p>
       )}
-      <PagedList label="工作表" items={sheets}>
-        {page => (
-          <div
-            key={page[0].sheetName}
-            className="max-h-80 divide-y overflow-y-auto"
-            tabIndex={page.length > 1 ? 0 : undefined}
-          >
-            {page.map(sheet => <SheetReview key={sheet.sheetName} sheet={sheet} />)}
-          </div>
-        )}
-      </PagedList>
+      {!compact && (
+        <PagedList label="工作表" items={sheets}>
+          {page => (
+            <div
+              key={page[0].sheetName}
+              className="max-h-80 divide-y overflow-y-auto"
+              tabIndex={page.length > 1 ? 0 : undefined}
+            >
+              {page.map(sheet => <SheetReview key={sheet.sheetName} sheet={sheet} />)}
+            </div>
+          )}
+        </PagedList>
+      )}
     </section>
   );
 });

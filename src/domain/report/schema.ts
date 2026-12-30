@@ -155,7 +155,7 @@ export const CableRecordSchema: z.ZodType<CableRecord> = z.object({
   rawDateTime: z.string().optional(),
   timeIssue: CableTimeIssueSchema.optional(),
   timeSource: z.enum(['imported', 'imported-invalid', 'generated']).optional(),
-  timeAnchor: z.enum(['specified-start', 'scheduled']).optional(),
+  timeAnchor: z.enum(['random-start', 'specified-start', 'scheduled']).optional(),
 });
 
 export const ReportDraftSchema: z.ZodType<ReportDraft> = z.object({
@@ -233,6 +233,7 @@ const VALID_TIME_SOURCES = new Set<string>([
 ]);
 
 const VALID_TIME_ANCHORS = new Set<string>([
+  'random-start',
   'specified-start',
   'scheduled',
 ]);

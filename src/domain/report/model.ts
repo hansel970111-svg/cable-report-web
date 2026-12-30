@@ -30,11 +30,13 @@ export type CableImportRow = {
   cableNumber: string;
   cableTypeText: string;
   length: number | null;
+  lengthMode?: 'exact';
   lengthIssue?: CableLengthIssue;
   dateTime: string | null;
   rawDateTime?: string | null;
   timeIssue?: CableTimeIssue;
   importedResult?: 'PASS' | 'FAIL';
+  importedMargin?: number;
   resultSource?: CableResultSource;
   sourceLabel: string | null;
   bandwidth: string | null;
@@ -51,7 +53,8 @@ export type CableRecordTimeSource =
   | 'imported-invalid'
   | 'generated';
 
-export type CableRecordTimeAnchor = 'specified-start' | 'scheduled';
+export type FirstTimeMode = 'random' | 'specified';
+export type CableRecordTimeAnchor = 'random-start' | 'specified-start' | 'scheduled';
 
 export type CableRecord = {
   id: string;

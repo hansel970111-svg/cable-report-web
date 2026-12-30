@@ -15,6 +15,7 @@ on:
       - "fonts/**"
       - "package.json"
       - "pnpm-lock.yaml"
+      - "public/**"
       - "requirements.txt"
       - "requirements.lock"
       - "requirements-dev.txt"

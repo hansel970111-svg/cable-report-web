@@ -7,7 +7,7 @@ import {
   reportDateTimeToUtcMs,
   type ReportDateTimeParts,
 } from './date-time';
-import type { CableRecord } from './model';
+import type { CableRecord, CableRecordTimeAnchor, FirstTimeMode } from './model';
 import type { RandomSource } from './random-source';
 
 type WorkingTime = {
@@ -102,7 +102,7 @@ function startOfPeriod(
   };
 }
 
-function moveSubsequentIntoWorkingHours(
+function moveIntoWorkingHours(
   value: WorkingTime,
   random: RandomSource,
 ): WorkingTime {
@@ -152,19 +152,21 @@ function addInterval(value: WorkingTime, seconds: number): WorkingTime {
   };
 }
 
-/**
- * Generates monotonically increasing test timestamps starting at the exact
- * specified startingDateTime.
- *
- * The first entry (index 0) is NEVER silently shifted for off-hours, weekends,
- * cross-day boundaries, or local DST transitions. Subsequent entries (index >= 1)
- * advance by 50–90 seconds and resume the weekday working-hours schedule
- * (09:00–12:00, 13:00–18:00, Mon–Fri).
- */
+export function generatedTimeAnchor(
+  index: number,
+  mode: FirstTimeMode = 'specified',
+): CableRecordTimeAnchor {
+  if (index !== 0) return 'scheduled';
+  return mode === 'random' ? 'random-start' : 'specified-start';
+}
+
+// Explicit starts (including replays) retain the exact second, even outside
+// working hours. Only the editor opts into the legacy random first start.
 export function generateWorkingTimes(
   startingDateTime: string,
   count: number,
   random: RandomSource,
+  mode: FirstTimeMode = 'specified',
 ): string[] {
   if (count <= 0) return [];
 
@@ -172,11 +174,17 @@ export function generateWorkingTimes(
   if (!parsed) return [];
 
   let current = toWorkingTime(parsed);
+  if (mode === 'random') {
+    // The original 09:01:00–09:30:59 window, relative to the selected base.
+    const minutes = 1 + Math.floor(random.next() * 30);
+    const seconds = Math.floor(random.next() * 60);
+    current = moveIntoWorkingHours(addInterval(current, minutes * 60 + seconds), random);
+  }
   const times = [formatWorkingTime(current)];
 
   for (let index = 1; index < count; index += 1) {
     const interval = Math.floor(random.next() * 41) + 50;
-    current = moveSubsequentIntoWorkingHours(addInterval(current, interval), random);
+    current = moveIntoWorkingHours(addInterval(current, interval), random);
     times.push(formatWorkingTime(current));
   }
 
@@ -215,7 +223,9 @@ export function assessScheduleWarnings(
     if (weekend || offHours) {
       warnings.push({
         code: 'OFF_HOURS_OR_WEEKEND_START',
-        message: weekend
+        message: records.some(record => record.timeAnchor === 'random-start')
+          ? `起始基准（${startingDateTime}）位于工作时段外，随机首条已按工作日时段排程。请核对预览时间。`
+          : weekend
           ? `指定起始时间（${startingDateTime}）位于周末：首条将精确保留该时间，后续排程将顺延至下一工作日 09:00 后。`
           : `指定起始时间（${startingDateTime}）位于非常规工作时段（09:00–12:00 / 13:00–18:00 外）：首条将精确保留该时间，后续排程将按工作日时段递增。`,
       });
@@ -253,13 +263,13 @@ export function assessScheduleWarnings(
     warnings.push({
       code: 'MIXED_TIME_SOURCE_CONFLICT',
       message: hasOrderInversion
-        ? '当前草稿同时包含源表导入时间与排程生成时间，且记录间存在时间倒序；请核对或点击“用起始时间重排全部记录”。'
+        ? '当前草稿同时包含导入或手动设置的时间与排程生成时间，且记录间存在时间倒序，请核对。'
         : '当前草稿同时包含源表导入时间与排程生成时间，请确认时间来源一致后再导出。',
     });
   } else if (hasOrderInversion) {
     warnings.push({
       code: 'MIXED_TIME_SOURCE_CONFLICT',
-      message: '当前草稿中的记录测试时间存在倒序，请核对或点击“用起始时间重排全部记录”。',
+      message: '当前草稿中的记录测试时间存在倒序，请核对。',
     });
   }
 

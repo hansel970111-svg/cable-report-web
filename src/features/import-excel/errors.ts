@@ -1,6 +1,7 @@
 import type { ImportIntegrity } from './contracts';
 
 export type ImportExcelErrorCode =
+  | 'INVALID_REPORT_TEMPLATE'
   | 'LENGTH_MISSING' | 'LENGTH_INVALID' | 'LENGTH_AMBIGUOUS'
   | 'UNSUPPORTED_EXCEL_FILE'
   | 'EXCEL_FILE_TOO_LARGE'
@@ -27,6 +28,9 @@ const PUBLIC_ERRORS: Readonly<Record<ImportExcelErrorCode, {
   retryable: false;
   field?: string;
 }>> = Object.freeze({
+  INVALID_REPORT_TEMPLATE: {
+    status: 400, message: '请检查报告模板。', retryable: false, field: 'file',
+  },
   LENGTH_MISSING: { status: 400, message: '缺少长度，请填写有效长度。', retryable: false, field: 'length' },
   LENGTH_INVALID: { status: 400, message: '长度或单位无效，请填写不少于 0.05 m（按 0.1 m 精度显示）的正值。', retryable: false, field: 'length' },
   LENGTH_AMBIGUOUS: { status: 400, message: '长度数值、区间或单位有歧义，请核对后填写唯一的长度和单位。', retryable: false, field: 'length' },

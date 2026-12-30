@@ -131,6 +131,22 @@ describe('template variants and source integrity', () => {
     expect(y.metadata.integrity?.sheets[0].expanded).toBe(2);
   });
 
+  it.each(['实测长度 (m)', '指定线长', 'Measured Length (m)', 'Fixed Length'])(
+    'preserves an explicitly fixed reading from %s in old files', heading => {
+      const result = importExcel(book([['Fiber', [
+        ['类型', '线号', heading], ['LC', '0001', 74.2],
+      ]]]), 'LC');
+      expect(result.rows[0]).toMatchObject({ length: 74.2, lengthMode: 'exact' });
+    },
+  );
+
+  it('preserves explicit measured lengths when expanding legacy vertical quantities', () => {
+    const result = importExcel(book([['垂直布线表', [
+      ['类型', '机柜', 'U位', '数量', '实测长度 (m)'], ['红', 'R1', '02', 2, 14],
+    ]]]), 'Cat 5e (Vertical Cabling)');
+    expect(result.rows.map(r => r.lengthMode)).toEqual(['exact', 'exact']);
+  });
+
   it.each(['7/20', '<5m', '1,000', '2-8m'])('never guesses %s', value => {
     expect(parseLength(value)).toEqual({ error: 'LENGTH_AMBIGUOUS' });
   });

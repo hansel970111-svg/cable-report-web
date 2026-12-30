@@ -122,7 +122,7 @@ export function parseLength(
   return { metres };
 }
 
-export function readLength(
+export function readLengthEntry(
   row: ExcelRow,
   columns: number[],
   mode: LengthMode,
@@ -134,7 +134,7 @@ export function readLength(
     worksheet?: XLSX.WorkSheet;
     decimalSeparators?: ReadonlyMap<number, '.' | ',' | null>;
   },
-): number {
+): { metres: number; lengthMode?: 'exact' } {
   const values: number[] = [];
   const fail = (error: Failure, column?: number): never => {
     const address = column === undefined
@@ -185,12 +185,21 @@ export function readLength(
       }
       return fail(reading.error, column);
     }
-    if (mode === 'firstNumeric') return reading.metres;
+    if (mode === 'firstNumeric') {
+      // Only the header of the cell actually selected can establish an
+      // explicit length. A timestamp or a decimal part alone cannot.
+      const heading = String(headers[column]).normalize('NFKC').toLowerCase();
+      const exact = /(?:实测|实际|指定|固定|精确|测量)(?:线缆|光缆|电缆)?(?:长度|线长|缆长)|(?:长度|线长|缆长)\s*[(\[]?(?:实测|指定|固定|精确)|\b(?:measured|fixed|exact|actual)\b/.test(heading);
+      return exact ? { metres: reading.metres, lengthMode: 'exact' } : reading;
+    }
     values.push(reading.metres);
-    if (values.length === 2) return values[0] + values[1] + 50;
+    if (values.length === 2) return { metres: values[0] + values[1] + 50 };
   }
-  if (mode === 'sumFirstTwoPlus50' && values.length === 2) return values[0] + values[1] + 50;
   return fail('LENGTH_MISSING', firstMissingColumn ?? columns[0]);
+}
+
+export function readLength(...args: Parameters<typeof readLengthEntry>): number {
+  return readLengthEntry(...args).metres;
 }
 
 // Extract an explicit patch-cord length suffix from a cable-type spec such as

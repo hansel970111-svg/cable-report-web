@@ -28,7 +28,7 @@ import {
 } from '../column-detection';
 import { ImportExcelError, toImportExcelApiFailure } from '../errors';
 import { createCheck, isReferenceSheet, recordError, recordIssue } from '../integrity';
-import { parseEmbeddedCableTypeLength, readLength } from '../cable-length';
+import { parseEmbeddedCableTypeLength, readLength, readLengthEntry } from '../cable-length';
 import { conflict, PrintProjections } from '../link-evidence';
 
 function isLengthIssueCode(code: string): code is CableLengthIssueCode {
@@ -437,6 +437,7 @@ export function collectMatchingRows(
           );
         }
         let length: number | null = null;
+        let lengthMode: CableImportRow['lengthMode'];
         let lengthIssue: CableLengthIssue | undefined;
         let usedEmbeddedTypeLength = false;
         try {
@@ -449,8 +450,8 @@ export function collectMatchingRows(
               length = readLength(row, [], columns.lengthMode, columns.headers, source);
             }
           } else {
-            length = candidate.lengthColumn === undefined
-              ? readLength(
+            const reading = candidate.lengthColumn === undefined
+              ? readLengthEntry(
                 row,
                 direct
                   ? [columns.directColumn]
@@ -461,8 +462,10 @@ export function collectMatchingRows(
                 columns.headers,
                 source,
               )
-              : readLength(row, candidate.lengthColumn === null ? [] : [candidate.lengthColumn],
+              : readLengthEntry(row, candidate.lengthColumn === null ? [] : [candidate.lengthColumn],
                 'firstNumeric', columns.headers, source);
+            length = reading.metres;
+            lengthMode = reading.lengthMode;
           }
         } catch (error) {
           if (!(error instanceof ImportExcelError)) throw error;
@@ -522,6 +525,7 @@ export function collectMatchingRows(
           cableNumber,
           cableTypeText,
           length,
+          ...(lengthMode ? { lengthMode } : {}),
           ...(lengthIssue ? { lengthIssue } : {}),
           dateTime,
           ...(dateTimeEntry.rawDateTime ? { rawDateTime: dateTimeEntry.rawDateTime } : {}),

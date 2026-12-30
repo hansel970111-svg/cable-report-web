@@ -178,6 +178,7 @@ const requiredEntries = [
   'next-build/standalone/package.json',
   'next-build/standalone/next-build/BUILD_ID',
   'next-build/standalone/next-build/routes-manifest.json',
+  'next-build/standalone/public/templates/carege-v2.xlsx',
   'next-build/standalone/.cable-build-commit',
 ];
 for (const requiredEntry of requiredEntries) {

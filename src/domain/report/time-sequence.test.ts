@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { RandomSource } from './random-source';
 import {
+  assessScheduleWarnings,
   defaultStartingDateTime,
   generateWorkingTimes,
 } from './time-sequence';
@@ -15,6 +16,35 @@ function sequence(values: readonly number[]): RandomSource {
     },
   };
 }
+
+test('draws the legacy 09:01:00–09:30:59 first time only on request, relative to the base', () => {
+  const base = '10-07-2026 09:00:00 AM';
+  expect(generateWorkingTimes(base, 1, sequence([]))).toEqual([base]);
+  expect(generateWorkingTimes(base, 2, sequence([0, 0, 0]), 'random'))
+    .toEqual(['10-07-2026 09:01:00 AM', '10-07-2026 09:01:50 AM']);
+  expect(generateWorkingTimes(base, 1, sequence([0.99999, 0.99999]), 'random'))
+    .toEqual(['10-07-2026 09:30:59 AM']);
+  expect(generateWorkingTimes('10-07-2026 10:11:12 AM', 2, sequence([0, 0.9, 0.99]), 'random'))
+    .toEqual(['10-07-2026 10:13:06 AM', '10-07-2026 10:14:36 AM']);
+  expect(generateWorkingTimes(base, 0, sequence([]), 'random')).toEqual([]);
+});
+
+test('shifts random starts over lunch and weekends while keeping explicit times exact', () => {
+  const friday = '10-07-2026 05:59:45 PM';
+  expect(generateWorkingTimes(friday, 1, sequence([0, 0, 0, 0]), 'random'))
+    .toEqual(['13-07-2026 09:01:00 AM']);
+  expect(generateWorkingTimes('10-07-2026 11:59:15 AM', 1, sequence([0, 0, 0, 0]), 'random'))
+    .toEqual(['10-07-2026 01:01:00 PM']);
+  const saturday = '11-07-2026 12:00:55 PM';
+  expect(generateWorkingTimes(saturday, 1, sequence([]), 'specified')).toEqual([saturday]);
+  const [dateTime] = generateWorkingTimes(saturday, 1, sequence([0, 0, 0, 0]), 'random');
+  expect(dateTime).toBe('13-07-2026 09:01:00 AM');
+  const warnings = assessScheduleWarnings(saturday, [
+    { dateTime, timeAnchor: 'random-start', timeSource: 'generated' },
+  ], new Date(2026, 6, 15));
+  expect(warnings[0].message).toContain('随机首条');
+  expect(warnings[0].message).not.toContain('精确保留');
+});
 
 test('jumps from the morning period across lunch', () => {
   expect(generateWorkingTimes(

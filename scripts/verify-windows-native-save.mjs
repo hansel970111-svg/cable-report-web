@@ -577,8 +577,35 @@ async function main() {
     await page.getByLabel('第 1 条 Cable Label').fill('#WIN-EDITED-01');
     await page.getByRole('button', { name: '保存编辑' }).click();
 
-    // Set exact seconds-precision starting time: 09:15:30 AM
+    // Verify the packaged single-sheet template is served identically by the installed Windows app
+    const templateCheck = await page.evaluate(async () => {
+      const response = await fetch('/templates/carege-v2.xlsx');
+      const buffer = await response.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      return { ok: response.ok, status: response.status, bytes: buffer.byteLength, sha256 };
+    });
+    const expectedTemplateSha = sha256File(path.join(workspace, 'public', 'templates', 'carege-v2.xlsx'));
+    if (!templateCheck.ok || templateCheck.sha256 !== expectedTemplateSha) {
+      throw new Error(
+        `Packaged Windows template /templates/carege-v2.xlsx mismatch: ${JSON.stringify(templateCheck)} expected=${expectedTemplateSha}`,
+      );
+    }
+    evidence.templateAssetCheck = templateCheck;
+
+    // Verify default first-time mode is 随机首条, then verify switching to 指定首条 sets exact 09:15:30 AM
+    const randomRadio = page.getByRole('radio', { name: '随机首条' });
+    const specifiedRadio = page.getByRole('radio', { name: '指定首条' });
+    if (!(await randomRadio.isChecked())) {
+      throw new Error('Expected 随机首条 to be checked by default on initial launch');
+    }
+    const randomPreviewBeforeSwitch = await readPreviewRows(page);
+    if (randomPreviewBeforeSwitch.length !== 4) {
+      throw new Error(`Expected 4 Cat 5e preview rows, got ${randomPreviewBeforeSwitch.length}`);
+    }
     await setStartingDateTime(page, { hour: '09', minute: '15', second: '30', ampm: 'AM' });
+    await specifiedRadio.check();
+    await delay(150);
     await page.getByRole('button', { name: '生成测试报告' }).waitFor({ state: 'visible', timeout: 10_000 });
     if (!(await generateBtn.isEnabled())) {
       throw new Error('Generate button remained disabled after repairing missing length');
@@ -590,6 +617,9 @@ async function main() {
     }
     if (!cat5ePreview[0].dateTime.endsWith('09:15:30 AM')) {
       throw new Error(`Expected starting time 09:15:30 AM on row 1, got ${cat5ePreview[0].dateTime}`);
+    }
+    if (cat5ePreview.map(r => r.length).join(',') !== randomPreviewBeforeSwitch.map(r => r.length).join(',')) {
+      throw new Error('Switching first-time mode unexpectedly changed preview cable lengths');
     }
     console.log('[win-native-save] Cat 5e preview ready:', JSON.stringify(cat5ePreview));
 

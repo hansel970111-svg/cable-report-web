@@ -107,6 +107,7 @@ function lengthIssueBadgeText(record: CableRecord): string {
 function timeSourceTagText(record: CableRecord): string | null {
   if (record.timeSource === 'imported-invalid' || record.timeIssue) return '时间待修';
   if (record.timeSource === 'imported') return '源表导入';
+  if (record.timeAnchor === 'random-start') return '随机首条';
   if (record.timeAnchor === 'specified-start') return '指定首条';
   if (record.timeSource === 'generated') return '排程';
   return null;
@@ -332,7 +333,7 @@ const VirtualRecordRow = memo(function VirtualRecordRow({
       <div
         role="cell"
         className="record-secondary"
-        title={record.resultSource === 'imported' ? '源表实测结果' : '软件模拟结果（非仪器实测）'}
+        title={record.resultSource === 'imported' ? '源表填写结果' : '软件模拟结果（非仪器实测）'}
       >
         {record.result}
       </div>

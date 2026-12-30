@@ -150,33 +150,17 @@ main {
   width: min(100%, 76rem);
   min-width: 0;
   margin-inline: auto;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  padding: 1.25rem clamp(1rem, 2.5vw, 2rem);
 }
 
 .report-editor-header {
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.875rem;
 }
 
 .report-editor-header h1 {
-  font-size: clamp(1.8rem, 5vw, 3rem);
-  font-weight: 750;
-  letter-spacing: -0.035em;
-  line-height: 1.08;
-}
-
-.report-editor-header > p:last-child {
-  max-width: 42rem;
-  margin-top: 0.75rem;
-  color: var(--muted-foreground);
-}
-
-.report-editor-eyebrow {
-  margin-bottom: 0.5rem;
-  color: oklch(0.53 0.17 252);
-  font-size: 0.75rem;
+  font-size: clamp(1.25rem, 2.4vw, 1.625rem);
+  line-height: 1.25;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
 }
 
 .update-dialog {
@@ -311,25 +295,51 @@ main {
 .report-editor-card {
   min-width: 0;
   overflow: hidden;
-  box-shadow: 0 1.25rem 3rem oklch(0.2 0.04 250 / 8%);
+  gap: 0.875rem;
+  padding-block: 1rem;
+  box-shadow: 0 2px 6px oklch(0.2 0.04 250 / 4%);
+}
+
+.report-editor-card > [data-slot='card-header'],
+.report-editor-card > [data-slot='card-content'] {
+  padding-inline: 1rem;
+}
+
+.report-editor-card > [data-slot='card-header']:not(.report-preview-header) {
+  display: block;
 }
 
 .report-import-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem 1.25rem;
+  gap: 0.75rem 1rem;
+  align-items: start;
 }
 
 .report-field {
   display: grid;
   min-width: 0;
-  gap: 0.45rem;
+  gap: 0.375rem;
+}
+
+.report-field > label {
+  min-height: 1.25rem;
 }
 
 .report-date-time-field,
 .report-file-field,
-.report-import-actions {
+.report-import-footer {
   grid-column: 1 / -1;
+}
+
+@media (min-width: 64rem) {
+  .report-import-form {
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 1fr) minmax(28rem, 2fr);
+  }
+
+  .report-date-time-field {
+    grid-column: auto;
+  }
 }
 
 .report-native-select {
@@ -349,11 +359,20 @@ main {
   outline-offset: 2px;
 }
 
-.report-date-time-row {
+.report-import-footer,
+.report-import-options {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.5rem 1rem;
+}
+
+.report-import-footer {
+  justify-content: space-between;
+}
+
+.report-import-options {
+  flex: 1 1 23rem;
 }
 
 .report-date-time-picker {
@@ -371,13 +390,21 @@ main {
 
 .report-file-control {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
+}
+
+.report-file-control:has(button) {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .report-file-control input {
   width: 100%;
   min-width: 0;
+}
+
+.report-file-meta {
+  overflow-wrap: anywhere;
 }
 
 .report-field-error {
@@ -411,6 +438,13 @@ main {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 0.85rem 1rem;
+}
+
+.browser-mode-banner,
+.workflow-announcement {
+  margin-block: 0.75rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
 }
 
 .browser-mode-banner {
@@ -447,7 +481,7 @@ main {
 }
 
 .report-preview-card {
-  margin-top: 1.5rem;
+  margin-top: 0.75rem;
 }
 
 .report-preview-header {
@@ -845,7 +879,6 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  margin-top: 0.35rem;
   color: var(--muted-foreground);
   font-size: 0.78rem;
   cursor: pointer;
@@ -1038,10 +1071,13 @@ main {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .report-date-time-field,
-  .report-file-field,
-  .report-import-actions {
-    grid-column: auto;
+  .report-import-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .report-import-options {
+    flex: auto;
   }
 
   .report-date-time-picker {

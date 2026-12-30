@@ -14,6 +14,7 @@ const selection: WorkflowSelection = {
   cableType: 'Cat 5e',
   site: 'M138-DE46',
   startingDateTime: '10-07-2026 09:00:00 AM',
+  firstTimeMode: 'specified',
 };
 
 function draft(revision = 0): ReportDraft {

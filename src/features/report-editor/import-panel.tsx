@@ -1,14 +1,14 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import type { CableType } from '@/domain/report/model';
+import type { CableType, FirstTimeMode } from '@/domain/report/model';
 import {
   REPORT_FIELD_LIMITS,
   siteValidationMessage,
@@ -33,6 +33,9 @@ export type ImportPanelProps = {
   cableType: CableType;
   site: string;
   startingDateTime: string;
+  firstTimeMode: FirstTimeMode;
+  preserveLengths: boolean;
+  onPreserveLengthsChange(preserve: boolean): void;
   includeHiddenSheets?: boolean;
   importing: boolean;
   operationInProgress: boolean;
@@ -42,8 +45,7 @@ export type ImportPanelProps = {
   onCableTypeChange(cableType: CableType): void;
   onIncludeHiddenSheetsChange?(include: boolean): void;
   onSiteChange(site: string): void;
-  onStartingDateTimeChange(value: string): void;
-  onResequenceAllDateTimes?: () => void;
+  onStartingDateTimeChange(value: string, firstTimeMode?: FirstTimeMode): void;
   onImport(): Promise<void>;
   onCancel(): void;
 };
@@ -53,6 +55,9 @@ export function ImportPanel({
   cableType,
   site,
   startingDateTime,
+  firstTimeMode,
+  preserveLengths,
+  onPreserveLengthsChange,
   includeHiddenSheets = false,
   importing,
   operationInProgress,
@@ -63,7 +68,6 @@ export function ImportPanel({
   onIncludeHiddenSheetsChange,
   onSiteChange,
   onStartingDateTimeChange,
-  onResequenceAllDateTimes,
   onImport,
   onCancel,
 }: ImportPanelProps) {
@@ -89,7 +93,7 @@ export function ImportPanel({
           className="report-import-form"
           onSubmit={event => {
             event.preventDefault();
-            if (siteValidationMessage(site) !== null) return;
+            if (siteIssue !== null) return;
             void onImport();
           }}
         >
@@ -99,9 +103,9 @@ export function ImportPanel({
               id="report-site"
               value={site}
               onChange={event => onSiteChange(event.target.value)}
-              placeholder="输入项目号"
+              placeholder="使用报告模板时自动读取"
               autoComplete="off"
-              required
+              required={file === null}
               maxLength={REPORT_FIELD_LIMITS.site}
               pattern={SITE_INPUT_PATTERN}
               aria-invalid={siteIssue !== null}
@@ -129,35 +133,58 @@ export function ImportPanel({
           </div>
 
           <div className="report-field report-date-time-field">
-            <Label>起始测试时间</Label>
-            <div className="report-date-time-row">
-              <DateTimePicker
-                value={startingDateTime}
-                onChange={onStartingDateTimeChange}
-                className="report-date-time-picker"
-                disabled={operationInProgress}
-              />
-              {hasDraftRecords && onResequenceAllDateTimes && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={operationInProgress}
-                  onClick={onResequenceAllDateTimes}
-                >
-                  用起始时间重排全部记录
-                </Button>
-              )}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Label>起始测试时间</Label>
+              <div role="radiogroup" aria-label="首条时间方式" className="flex flex-wrap gap-3 text-sm">
+                {(['random', 'specified'] as const).map(mode => (
+                  <label key={mode} className="flex items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="first-time-mode"
+                      className="accent-foreground"
+                      checked={firstTimeMode === mode}
+                      disabled={operationInProgress}
+                      onChange={() => onStartingDateTimeChange(startingDateTime, mode)}
+                    />
+                    {mode === 'random' ? '随机首条' : '指定首条'}
+                  </label>
+                ))}
+              </div>
             </div>
+            <DateTimePicker
+              value={startingDateTime}
+              onChange={onStartingDateTimeChange}
+              className="report-date-time-picker"
+              disabled={operationInProgress}
+            />
+            {firstTimeMode === 'random' && (
+              <span className="report-date-time-hint">
+                基准后随机延迟 1 分 00 秒至 30 分 59 秒，非工作时段顺延
+              </span>
+            )}
             {hasDraftRecords && importedTimeCount > 0 && (
               <p className="report-date-time-hint">
-                当前有 {importedTimeCount} 条记录保留源表有效导入时间；修改起始时间默认仅重排自动生成时间的记录。
+                当前有 {importedTimeCount} 条记录保留导入或手动设置的时间。
               </p>
             )}
           </div>
 
           <div className="report-field report-file-field">
-            <Label htmlFor="report-excel-file">Excel 布线表</Label>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Label htmlFor="report-excel-file">Excel 布线表</Label>
+              <p className="report-file-meta">
+                单页模板自动读取项目号和线缆类型，测试时间按上方设置排程。
+              </p>
+              <Button className="ml-auto" type="button" variant="outline" size="sm" onClick={() => {
+                const link = document.createElement('a');
+                link.href = '/templates/carege-v2.xlsx';
+                link.download = 'CAREGE-单页报告模板.xlsx';
+                link.click();
+              }}>
+                <Download aria-hidden="true" />
+                下载 Excel 模板
+              </Button>
+            </div>
             <div className="report-file-control">
               <Input
                 ref={fileInputRef}
@@ -186,31 +213,45 @@ export function ImportPanel({
                 已选择：{file.name}（{formatFileSize(file.size)}）
               </p>
             )}
-            {onIncludeHiddenSheetsChange && (
+          </div>
+
+          <div className="report-import-footer">
+            <div className="report-import-options">
               <label className="report-hidden-sheets-option">
                 <input
                   type="checkbox"
-                  checked={includeHiddenSheets}
+                  checked={preserveLengths}
                   disabled={operationInProgress}
-                  onChange={event => onIncludeHiddenSheetsChange(event.target.checked)}
+                  onChange={event => onPreserveLengthsChange(event.target.checked)}
                 />
-                <span>包含隐藏/深度隐藏工作表（默认跳过，勾选后纳入导入）</span>
+                <span>导入时保留原表长度（实测或指定值） 标称长度默认逐条 ±3% 模拟，精度 0.1 m</span>
               </label>
-            )}
-          </div>
+              {onIncludeHiddenSheetsChange && (
+                <label className="report-hidden-sheets-option">
+                  <input
+                    type="checkbox"
+                    checked={includeHiddenSheets}
+                    disabled={operationInProgress}
+                    onChange={event => onIncludeHiddenSheetsChange(event.target.checked)}
+                  />
+                  <span>包含隐藏/深度隐藏工作表（默认跳过，勾选后纳入导入）</span>
+                </label>
+              )}
+            </div>
 
-          <div className="report-import-actions">
-            <Button type="submit" disabled={file === null || operationInProgress}>
-              加载并导入
-            </Button>
-            {importing && (
-              <>
-                <span role="status" aria-label="导入状态">正在导入 Excel…</span>
-                <Button type="button" variant="outline" onClick={onCancel}>
-                  取消导入
-                </Button>
-              </>
-            )}
+            <div className="report-import-actions">
+              <Button type="submit" disabled={file === null || operationInProgress}>
+                加载并导入
+              </Button>
+              {importing && (
+                <>
+                  <span role="status" aria-label="导入状态">正在导入 Excel…</span>
+                  <Button type="button" variant="outline" onClick={onCancel}>
+                    取消导入
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
         </form>
       </CardContent>

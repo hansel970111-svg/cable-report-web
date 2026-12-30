@@ -63,12 +63,17 @@ test('imports, edits, deletes, and generates a report in browser mode', async ({
   const preview = page.getByRole('table', { name: '线缆记录预览' });
   await expect(preview).toHaveAttribute('aria-rowcount', '4');
   await expect(page.getByText('3 条线缆记录')).toBeVisible();
+  const firstTime = preview.locator('.record-time-value').first();
+  const original = await firstTime.innerText();
+  expect(original).toMatch(/^\d{2}-\d{2}-\d{4} 09:(?:0[1-9]|[12]\d|30):[0-5]\d AM$/);
 
   await page.getByRole('button', { name: '批量编辑' }).click();
   await page.getByLabel('第 1 条 Cable Label').fill('#EDITED-001');
   await page.getByRole('button', { name: '保存编辑' }).click();
   await expect(preview.getByText('#EDITED-001')).toBeVisible();
+  await expect(firstTime).toHaveText(original);
 
+  await page.getByRole('radio', { name: '指定首条' }).check();
   await page.getByLabel('分钟').fill('00');
   await expect(page.getByLabel('分钟')).toHaveValue('00');
 

@@ -147,12 +147,16 @@ function applyStartingDateTimeChange(
   source: ReportDraft | null,
   change: Extract<DraftChange, { kind: 'starting-date-time' }>,
 ): WorkflowModel {
+  const firstTimeMode = change.firstTimeMode ?? model.selection.firstTimeMode;
+  const selectionChanged = model.selection.startingDateTime !== change.value
+    || model.selection.firstTimeMode !== firstTimeMode;
+  const selection = { ...model.selection, startingDateTime: change.value, firstTimeMode };
   if (source === null) {
-    if (model.selection.startingDateTime === change.value) return model;
+    if (!selectionChanged) return model;
     return {
       ...model,
       revision: model.revision + 1,
-      selection: { ...model.selection, startingDateTime: change.value },
+      selection,
       state: { status: 'idle' },
       recoverableDraft: null,
       announcement: null,
@@ -161,27 +165,21 @@ function applyStartingDateTimeChange(
 
   let recordsChanged = false;
   const records = source.records.map((record, index) => {
+    if (record.timeSource === 'imported' || record.timeSource === 'imported-invalid') return record;
     const dateTime = change.dateTimes[index];
-    const nextTimeSource = change.markAllGenerated ? 'generated' as const : record.timeSource;
     const nextTimeAnchor = change.timeAnchors ? change.timeAnchors[index] : record.timeAnchor;
-    const clearingTimeIssue = Boolean(change.markAllGenerated && record.timeIssue !== undefined);
     const dateChanged = dateTime !== undefined && dateTime !== record.dateTime;
-    const sourceChanged = change.markAllGenerated && record.timeSource !== 'generated';
     const anchorChanged = change.timeAnchors !== undefined && nextTimeAnchor !== record.timeAnchor;
-    if (!dateChanged && !sourceChanged && !anchorChanged && !clearingTimeIssue) return record;
+    if (!dateChanged && !anchorChanged) return record;
     recordsChanged = true;
-    const { timeIssue: _clearedIssue, timeAnchor: _prevAnchor, ...rest } = record;
-    void _clearedIssue;
+    const { timeAnchor: _prevAnchor, ...rest } = record;
     void _prevAnchor;
     return {
       ...rest,
-      ...(!change.markAllGenerated && record.timeIssue ? { timeIssue: record.timeIssue } : {}),
       dateTime: dateTime ?? record.dateTime,
-      ...(nextTimeSource !== undefined ? { timeSource: nextTimeSource } : {}),
       ...(nextTimeAnchor !== undefined ? { timeAnchor: nextTimeAnchor } : {}),
     };
   });
-  const selectionChanged = model.selection.startingDateTime !== change.value;
   if (!selectionChanged && !recordsChanged) return model;
 
   const revision = model.revision + 1;
@@ -189,7 +187,7 @@ function applyStartingDateTimeChange(
   return {
     ...toReadyModel(model, draft, null),
     revision,
-    selection: { ...model.selection, startingDateTime: change.value },
+    selection,
   };
 }
 
@@ -491,12 +489,20 @@ function handleImportSucceeded(
   action: Extract<WorkflowAction, { type: 'import/succeeded' }>,
 ): WorkflowModel {
   if (!isCurrentImport(model, action)) return model;
+  // Apply file settings only after this request succeeds, never on a stale response.
+  const selection = action.templateProject
+    ? {
+        ...model.selection,
+        ...action.templateProject,
+        firstTimeMode: action.templateProject.startingDateTime ? 'specified' as const : model.selection.firstTimeMode,
+      }
+    : model.selection;
   const draft = withDraftChanges(action.draft, {
     revision: model.revision,
-    site: model.selection.site,
+    site: selection.site,
     records: action.draft.records,
   });
-  draft.cableType = model.selection.cableType;
+  draft.cableType = selection.cableType;
   // Legacy warnings can be capped, so only use them without a per-sheet breakdown.
   const warnings = action.integrity?.sheets?.length ? undefined : action.lengthWarnings;
   let repairableLengthCount = 0;
@@ -515,7 +521,7 @@ function handleImportSucceeded(
     ? `已导入 ${draft.records.length} 条记录，其中 ${issueParts.join('、')}，修复或删除后方可生成报告。`
     : `已导入 ${draft.records.length} 条记录。`;
   return toReadyModel(
-    { ...model, draftIntegrity: action.integrity },
+    { ...model, selection, draftIntegrity: action.integrity },
     draft,
     baseMessage + (warnings?.length
       ? `另有 ${warnings.length} 段因长度问题未导入。${warnings.slice(0, 3).join(' ')}`

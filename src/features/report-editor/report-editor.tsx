@@ -91,7 +91,8 @@ export type ReportEditorProps = {
 };
 
 export function ReportEditor({ services }: ReportEditorProps) {
-  const workflow = useReportWorkflow({ services });
+  const [preserveLengths, setPreserveLengths] = useState(false);
+  const workflow = useReportWorkflow({ services, preserveLengths });
   const draftStore = useMemo(() => createRecordDraftStore(), []);
   const [editing, setEditing] = useState(false);
   const [batchEditError, setBatchEditError] = useState<string | null>(null);
@@ -132,7 +133,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
   const summary = useMemo(() => {
     let passCount = 0;
     let failCount = 0;
-    let importedResultCount = 0;
     let totalLength = 0;
     let importedTimeCount = 0;
     const anomalyIds = new Set<string>();
@@ -145,7 +145,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
         const record = records[index];
         if (record.result === 'PASS') passCount++;
         else failCount++;
-        if (record.resultSource === 'imported') importedResultCount++;
         if (Number.isFinite(record.length)) totalLength += record.length;
         if (record.timeSource === 'imported') importedTimeCount++;
       }
@@ -154,7 +153,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
         const record = records[index];
         if (record.result === 'PASS') passCount++;
         else failCount++;
-        if (record.resultSource === 'imported') importedResultCount++;
         if (!record.lengthIssue && Number.isFinite(record.length)) {
           totalLength += record.length;
         }
@@ -179,7 +177,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
     return {
       passCount,
       failCount,
-      importedResultCount,
       totalLength,
       importedTimeCount,
       anomalyIds,
@@ -500,9 +497,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
       onKeyDown={handleKeyDown}
     >
       <header className="report-editor-header">
-        <p className="report-editor-eyebrow">无模板预加载 · 直接导入</p>
         <h1>线缆测试报告编辑器</h1>
-        <p>导入 Excel、校对记录，然后生成并保存 PDF 报告。</p>
       </header>
 
       <UpdateDialog currentVersion={APP_VERSION} />
@@ -518,6 +513,9 @@ export function ReportEditor({ services }: ReportEditorProps) {
         cableType={workflow.selection.cableType}
         site={workflow.selection.site}
         startingDateTime={workflow.selection.startingDateTime}
+        firstTimeMode={workflow.selection.firstTimeMode}
+        preserveLengths={preserveLengths}
+        onPreserveLengthsChange={setPreserveLengths}
         includeHiddenSheets={Boolean(workflow.selection.includeHiddenSheets)}
         importing={workflow.state.status === 'importing'}
         operationInProgress={operationInProgress}
@@ -536,14 +534,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
           workflow.setIncludeHiddenSheets(include);
         }}
         onSiteChange={workflow.changeSite}
-        onStartingDateTimeChange={value => {
-          tableRef.current?.clearInlineEdit();
-          workflow.changeStartingDateTime(value);
-        }}
-        onResequenceAllDateTimes={() => {
-          tableRef.current?.clearInlineEdit();
-          workflow.resequenceAllDateTimes();
-        }}
+        onStartingDateTimeChange={workflow.changeStartingDateTime}
         onImport={async () => {
           cancelEditingForSelection();
           await workflow.importSelected();
@@ -652,14 +643,6 @@ export function ReportEditor({ services }: ReportEditorProps) {
                   </span>
                   <span className="report-summary-chip report-summary-chip-fail">
                     FAIL <strong>{summary.failCount}</strong>
-                  </span>
-                  <span className="report-summary-chip">
-                    结果口径{' '}
-                    <strong>
-                      {summary.importedResultCount > 0
-                        ? `实测 ${summary.importedResultCount} / 模拟 ${records.length - summary.importedResultCount}`
-                        : '软件模拟（非仪器实测）'}
-                    </strong>
                   </span>
                   <span className="report-summary-chip">
                     预计总长度{' '}
@@ -835,7 +818,7 @@ export function ReportEditor({ services }: ReportEditorProps) {
                     <p className="report-bulk-length-hint">
                       {bulkLengthMode === 'exact'
                         ? '精确模式：按输入值直接写入（保留 0.1 m 精度），不叠加随机浮动。'
-                        : '模拟浮动模式：在输入值基础上叠加 ±3% 随机浮动（至少 0.1 m），贴近仪表实测分布。'}
+                        : '在输入值基础上叠加 ±3% 随机浮动（至少 0.1 m），由软件模拟。'}
                     </p>
                     {bulkError !== null && (
                       <p className="report-field-error">{bulkError}</p>

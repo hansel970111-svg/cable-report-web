@@ -1,15 +1,17 @@
 import type {
   CableRecordTimeAnchor,
   CableType,
+  FirstTimeMode,
   ReportDraft,
 } from '@/domain/report/model';
-import type { ImportIntegrity } from '@/features/import-excel/contracts';
+import type { ImportIntegrity, TemplateProject } from '@/features/import-excel/contracts';
 
 export type WorkflowSelection = {
   file: File | null;
   cableType: CableType;
   site: string;
   startingDateTime: string;
+  firstTimeMode: FirstTimeMode;
   includeHiddenSheets?: boolean;
 };
 
@@ -47,9 +49,9 @@ export type DraftChange =
   | {
       kind: 'starting-date-time';
       value: string;
+      firstTimeMode?: FirstTimeMode;
       dateTimes: readonly string[];
       timeAnchors?: readonly (CableRecordTimeAnchor | undefined)[];
-      markAllGenerated?: boolean;
     }
   | { kind: 'date-time'; id: string; value: string }
   | {
@@ -75,6 +77,7 @@ export type WorkflowAction =
   | { type: 'import/started'; requestId: string; revision: number }
   | {
       type: 'import/succeeded';
+      templateProject?: TemplateProject;
       integrity?: ImportIntegrity;
       lengthWarnings?: string[];
       requestId: string;

@@ -7,6 +7,7 @@ import {
 } from './contracts';
 import { ImportExcelError } from './errors';
 import { createCheck } from './integrity';
+import { importReportTemplate } from './report-template';
 import { cat5eOobStrategy } from './strategies/cat5e-oob';
 import { lcStrategy } from './strategies/lc';
 import { mpoStrategy } from './strategies/mpo';
@@ -46,6 +47,8 @@ export function importExcel(
   }
   let extraction;
   try {
+    const template = importReportTemplate(workbook, limits);
+    if (template) return template;
     extraction = detailedStrategies[cableType].extractWithMetadata(workbook, limits);
     if (!extraction.rows.length) {
       throw new ImportExcelError(

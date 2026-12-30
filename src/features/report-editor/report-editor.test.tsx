@@ -372,6 +372,18 @@ describe('ReportEditor keyboard and environment behavior', () => {
     });
   });
 
+  it('commits two digits only once across Enter, blur and repeated input', () => {
+    const onChange = vi.fn();
+    render(<DateTimePicker value="10-07-2026 09:15:00 AM" onChange={onChange} />);
+    const seconds = screen.getByLabelText('秒');
+    fireEvent.change(seconds, { target: { value: '27' } });
+    fireEvent.keyDown(seconds, { key: 'Enter' });
+    fireEvent.blur(seconds);
+    fireEvent.paste(seconds, { clipboardData: { getData: () => '10-07-2026 09:15:27 AM' } });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('10-07-2026 09:15:27 AM');
+  });
+
   it('accepts minute 00 in the date-time picker', () => {
     function Harness() {
       const [value, setValue] = useState('10-07-2026 09:15:00 AM');
@@ -480,7 +492,7 @@ describe('ReportEditor keyboard and environment behavior', () => {
     expect(screen.getByText('#2')).toBeVisible();
   });
 
-  it('preserves imported times on starting time change and supports explicit full resequence (#8)', async () => {
+  it('automatically reschedules only generated rows and keeps open edits (#8)', async () => {
     const user = userEvent.setup();
     const mixed: ImportExcelResult = {
       rows: [
@@ -510,7 +522,8 @@ describe('ReportEditor keyboard and environment behavior', () => {
     await screen.findByRole('table');
 
     expect(screen.getByText('08-07-2026 02:15:30 PM')).toBeVisible();
-    expect(screen.getByText(/当前有 1 条记录保留源表有效导入时间/)).toBeVisible();
+    expect(screen.getByText(/当前有 1 条记录保留导入或手动设置的时间/)).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: '指定首条' }));
 
     const secondInput = screen.getByLabelText('秒');
     fireEvent.paste(secondInput, {
@@ -521,10 +534,27 @@ describe('ReportEditor keyboard and environment behavior', () => {
     expect(screen.getByText('08-07-2026 02:15:30 PM')).toBeVisible();
     expect(screen.getByText('10-07-2026 10:30:15 AM')).toBeVisible();
 
-    // Explicit button re-sequences ALL records
-    await user.click(screen.getByRole('button', { name: '用起始时间重排全部记录' }));
-    expect(screen.queryByText('08-07-2026 02:15:30 PM')).not.toBeInTheDocument();
-    expect(screen.getByText('10-07-2026 10:30:15 AM')).toBeVisible();
+    expect(screen.queryByText(/用起始时间重排全部记录/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '编辑第 1 条长度' }));
+    const inline = screen.getByLabelText('编辑第 1 条长度 (m)');
+    await user.clear(inline);
+    await user.type(inline, 'bad');
+    await user.click(screen.getByRole('radio', { name: '随机首条' }));
+    expect(inline).toHaveValue('bad');
+    expect(inline).toHaveAttribute('aria-invalid', 'true');
+    await user.click(inline);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: '批量编辑' }));
+    const length = screen.getByLabelText('第 2 条长度 (m)');
+    await user.clear(length);
+    await user.type(length, '18.7');
+    await user.click(screen.getByRole('radio', { name: '指定首条' }));
+    fireEvent.paste(secondInput, { clipboardData: { getData: () => '13-07-2026 10:30:19 AM' } });
+    expect(length).toHaveValue('18.7');
+    await user.click(screen.getByRole('button', { name: '保存编辑' }));
+    expect(screen.getByText('08-07-2026 02:15:30 PM')).toBeVisible();
+    expect(screen.getByText('13-07-2026 10:30:19 AM')).toBeVisible();
+    expect(screen.getByRole('button', { name: '编辑第 2 条长度' })).toHaveTextContent('18.7 m');
   });
 
   it('explicitly annotates MPO PDF output semantics (- and 0 m) in the preview (#10)', async () => {
@@ -656,6 +686,32 @@ describe('Import integrity', () => {
     return result;
   }
 
+  it('hides the single-template heading only for a clean, single-sheet review', async () => {
+    const user = userEvent.setup();
+    const template = { ...clean, sheetName: 'CAREGE 布线' };
+    const results = [
+      resultWith(template),
+      resultWith({ ...template, skipped: 1, issues: [{ row: 6, reason: '线号缺失' }] }),
+      resultWith(template, clean),
+    ];
+    const services = makeServices({ importExcel: vi.fn(async () => results.shift()!) });
+    const { container } = render(<ReportEditor services={services} />);
+    await selectAndImport(user);
+    const review = await screen.findByRole('region', { name: '导入核对' });
+    expect(review).toHaveTextContent('共 1 张工作表识别行1展开数1成功导入1未匹配0跳过0');
+    expect(review).not.toHaveTextContent(/CAREGE 布线|仅统计 Excel|·/);
+    expect(screen.getByRole('article', { name: 'CAREGE 布线' })).toBeVisible();
+    expect(container).not.toHaveTextContent(/无模板预加载|导入 Excel、校对记录|用起始时间重排/);
+    expect(await axe(container)).toHaveNoViolations();
+    await user.click(screen.getByRole('button', { name: '加载并导入' }));
+    expect(await screen.findByText('线号缺失')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'CAREGE 布线' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '加载并导入' }));
+    expect(await screen.findByText('共 2 张工作表')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'CAREGE 布线' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'OOB' })).toBeVisible();
+  });
+
   it('shows per-sheet counts and segment warnings through editing and generation', async () => {
     const user = userEvent.setup();
     const result = resultWith({
@@ -673,7 +729,7 @@ describe('Import integrity', () => {
     const review = await screen.findByRole('region', { name: '导入核对' });
     expect(review).toHaveTextContent('部分数据未导入');
     expect(screen.getByText('已导入 1 条记录。')).toBeVisible();
-    expect(review).toHaveTextContent('不代表仪器实测结果');
+    expect(review).not.toHaveTextContent('仅统计 Excel');
     const first = screen.getByRole('article', { name: 'OOB' });
     expect(first).toHaveTextContent('识别行3展开数2成功导入1未匹配1跳过1');
     expect(first).toHaveTextContent('第 8 行 · E 列 · 第 2 段');
@@ -1106,6 +1162,7 @@ describe('Repairable drafts, bulk length editing, filtering, and anomaly navigat
     render(<ReportEditor services={services} />);
 
     // Paste exact 18:30:17 off-hours timestamp into DateTimePicker before import
+    await user.click(screen.getByRole('radio', { name: '指定首条' }));
     const minuteInput = screen.getByLabelText('分钟');
     await user.click(minuteInput);
     await user.paste('10-07-2026 18:30:17');

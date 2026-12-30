@@ -162,6 +162,8 @@ export function DateTimePicker({ value, onChange, className, disabled }: DateTim
 
   const commitParts = (next: ReportDateTimeParts) => {
     const formatted = formatReportDateTime(next);
+    // Two digits commit immediately. Blur/Enter must not schedule them again.
+    if (formatted === valueRef.current) return;
     valueRef.current = formatted;
     onChange(formatted);
   };

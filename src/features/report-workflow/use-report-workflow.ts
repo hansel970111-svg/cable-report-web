@@ -9,10 +9,12 @@ import {
 } from 'react';
 
 import { cableNumberFromCableLabel } from '@/domain/report/cable-rules';
-import { normalizeImportedDateTime } from '@/domain/report/date-time';
+import { isValidReportDateTime, normalizeImportedDateTime } from '@/domain/report/date-time';
+import { reportLength } from '@/domain/report/length';
 import type {
   CableRecordTimeAnchor,
   CableType,
+  FirstTimeMode,
   ReportDraft,
 } from '@/domain/report/model';
 import {
@@ -26,6 +28,7 @@ import {
 } from '@/domain/report/random-source';
 import {
   defaultStartingDateTime,
+  generatedTimeAnchor,
   generateWorkingTimes,
 } from '@/domain/report/time-sequence';
 import type { ImportIntegrity } from '@/features/import-excel/contracts';
@@ -42,6 +45,7 @@ type OperationKind = 'import' | 'generate' | 'save';
 
 export type UseReportWorkflowOptions = {
   services: ReportWorkflowServices;
+  preserveLengths?: boolean;
   initialSelection?: Partial<WorkflowSelection>;
   random?: RandomSource;
   idFactory?: RecordIdFactory;
@@ -60,8 +64,7 @@ export type ReportWorkflow = {
   selectCableType(cableType: CableType): void;
   setIncludeHiddenSheets(include: boolean): void;
   changeSite(site: string): void;
-  changeStartingDateTime(value: string): void;
-  resequenceAllDateTimes(): void;
+  changeStartingDateTime(value: string, firstTimeMode?: FirstTimeMode): void;
   updateRecordDateTime(id: string, value: string): void;
   applyCableLabels(
     values: ReadonlyMap<string, string>,
@@ -120,6 +123,7 @@ function initialSelection(
     cableType: override?.cableType ?? 'Cat 5e',
     site: override?.site ?? '',
     startingDateTime: override?.startingDateTime ?? defaultStartingDateTime(),
+    firstTimeMode: override?.firstTimeMode ?? (override?.startingDateTime ? 'specified' : 'random'),
     includeHiddenSheets: override?.includeHiddenSheets ?? false,
   };
 }
@@ -420,10 +424,22 @@ export function useReportWorkflow(
         operation,
       )) return;
 
+      const { templateProject } = result.metadata;
+      const project = templateProject ?? selection;
+      if (!project.site.trim()) {
+        dispatch({
+          type: 'import/failed', requestId, revision: operation.revision,
+          message: '此布线表不含模板项目设置，请在上方填写项目号 (Site) 后重新导入。',
+          retryable: false,
+        });
+        return;
+      }
       const records = mapImportedRows(result.rows, {
         verticalLabelFormat: 'full',
-        cableType: selection.cableType,
-        startingDateTime: selection.startingDateTime,
+        cableType: project.cableType,
+        startingDateTime: project.startingDateTime ?? selection.startingDateTime,
+        firstTimeMode: templateProject?.startingDateTime ? 'specified' : selection.firstTimeMode,
+        preserveLengths: options.preserveLengths,
         random,
         idFactory,
       });
@@ -435,14 +451,15 @@ export function useReportWorkflow(
 
       dispatch({
         type: 'import/succeeded',
+        templateProject,
         integrity: result.metadata.integrity,
         lengthWarnings: result.metadata.lengthWarnings,
         requestId,
         revision: operation.revision,
         draft: {
           revision: operation.revision,
-          cableType: selection.cableType,
-          site: selection.site,
+          cableType: project.cableType,
+          site: project.site,
           records,
         },
       });
@@ -473,7 +490,7 @@ export function useReportWorkflow(
     } finally {
       if (importOperationRef.current === operation) importOperationRef.current = null;
     }
-  }, [dispatch, nextOperationId]);
+  }, [dispatch, nextOperationId, options.preserveLengths]);
 
   const startGeneration = useCallback(async (
     draft: ReportDraft,
@@ -601,9 +618,11 @@ export function useReportWorkflow(
     dispatch({ type: 'draft/changed', change: { kind: 'site', value: site } });
   }, [dispatch, invalidateForMutation]);
 
-  const changeStartingDateTime = useCallback((value: string) => {
+  const changeStartingDateTime = useCallback((value: string, mode?: FirstTimeMode) => {
+    if (!isValidReportDateTime(value)) return;
     const current = modelRef.current;
-    if (current.selection.startingDateTime === value) return;
+    const firstTimeMode = mode ?? current.selection.firstTimeMode;
+    if (current.selection.startingDateTime === value && current.selection.firstTimeMode === firstTimeMode) return;
     const source = editableDraft(current);
     let dateTimes: readonly string[] = [];
     let timeAnchors: readonly (CableRecordTimeAnchor | undefined)[] | undefined;
@@ -614,7 +633,7 @@ export function useReportWorkflow(
         record => !isPreservedSource(record.timeSource),
       ).length;
       const generated = generatedCount > 0
-        ? generateWorkingTimes(value, generatedCount, randomRef.current)
+        ? generateWorkingTimes(value, generatedCount, randomRef.current, firstTimeMode)
         : [];
       let generatedCursor = 0;
       const anchors: (CableRecordTimeAnchor | undefined)[] = [];
@@ -625,7 +644,7 @@ export function useReportWorkflow(
         }
         const anchorIndex = generatedCursor;
         const nextTime = generated[generatedCursor++];
-        anchors.push(anchorIndex === 0 ? 'specified-start' : 'scheduled');
+        anchors.push(generatedTimeAnchor(anchorIndex, firstTimeMode));
         return nextTime ?? value;
       });
       timeAnchors = anchors;
@@ -633,36 +652,7 @@ export function useReportWorkflow(
     invalidateForMutation();
     dispatch({
       type: 'draft/changed',
-      change: { kind: 'starting-date-time', value, dateTimes, timeAnchors },
-    });
-  }, [dispatch, invalidateForMutation]);
-
-  const resequenceAllDateTimes = useCallback(() => {
-    const current = modelRef.current;
-    const source = editableDraft(current);
-    if (source === null || source.records.length === 0) return;
-    const value = current.selection.startingDateTime;
-    const generated = generateWorkingTimes(
-      value,
-      source.records.length,
-      randomRef.current,
-    );
-    const dateTimes = generated.length === source.records.length
-      ? generated
-      : source.records.map(() => value);
-    const timeAnchors: CableRecordTimeAnchor[] = source.records.map((_, index) => (
-      index === 0 ? 'specified-start' : 'scheduled'
-    ));
-    invalidateForMutation();
-    dispatch({
-      type: 'draft/changed',
-      change: {
-        kind: 'starting-date-time',
-        value,
-        dateTimes,
-        timeAnchors,
-        markAllGenerated: true,
-      },
+      change: { kind: 'starting-date-time', value, firstTimeMode, dateTimes, timeAnchors },
     });
   }, [dispatch, invalidateForMutation]);
 
@@ -734,11 +724,7 @@ export function useReportWorkflow(
     metres: number,
     mode: BulkLengthMode,
   ): number => {
-    if (mode === 'jitter') {
-      const jittered = metres * (0.97 + randomRef.current.next() * 0.06);
-      return Math.max(0.1, Number(jittered.toFixed(1)));
-    }
-    return Math.max(0.1, Number(metres.toFixed(1)));
+    return reportLength(metres, mode === 'jitter' ? randomRef.current : undefined);
   }, []);
 
   const updateRecordLength = useCallback((
@@ -775,7 +761,7 @@ export function useReportWorkflow(
       values.set(record.id, computeAssignedLength(metres, mode));
     }
     if (values.size === 0) return 0;
-    const baseDisplay = Math.max(0.1, Number(metres.toFixed(1))).toFixed(1);
+    const baseDisplay = reportLength(metres).toFixed(1);
     const announcement = mode === 'jitter'
       ? `已将 ${values.size} 条记录长度设为约 ${baseDisplay} m（±3% 模拟浮动）。`
       : `已将 ${values.size} 条记录长度设为 ${baseDisplay} m（精确值）。`;
@@ -891,7 +877,6 @@ export function useReportWorkflow(
     setIncludeHiddenSheets,
     changeSite,
     changeStartingDateTime,
-    resequenceAllDateTimes,
     updateRecordDateTime,
     applyCableLabels,
     updateRecordLength,

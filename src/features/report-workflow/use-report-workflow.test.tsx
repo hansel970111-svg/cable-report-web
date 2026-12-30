@@ -107,6 +107,111 @@ describe('import ownership', () => {
       .toMatch(/^\d{2}-\d{2}-\d{4} 09:00:00 AM$/);
   });
 
+  it('only draws at import or reschedule and saves the same preview in random and precise modes', async () => {
+    const data: ImportExcelResult = {
+      ...importResult,
+      rows: [{ ...importResult.rows[0], dateTime: null }],
+      metadata: {
+        ...importResult.metadata,
+        templateProject: { site: 'LAB-001', cableType: 'Cat 5e' },
+      },
+    };
+    const services = makeServices({ importExcel: vi.fn(async () => data) });
+    const next = vi.fn(() => 0.5);
+    const { result, rerender } = renderHook(() => useReportWorkflow({
+      services, initialSelection: { file: makeFile() }, random: { next },
+    }), { wrapper });
+    const base = '07-07-2026 09:00:00 AM';
+    const first = () => result.current.model.recoverableDraft?.records[0];
+    expect(result.current.selection.firstTimeMode).toBe('random');
+    act(() => result.current.changeStartingDateTime(base));
+    expect(next).not.toHaveBeenCalled();
+    await act(async () => result.current.importSelected());
+    expect(first()).toMatchObject({ dateTime: '07-07-2026 09:16:30 AM', timeAnchor: 'random-start' });
+    const draws = next.mock.calls.length;
+    rerender();
+    act(() => result.current.changeStartingDateTime(base));
+    await act(async () => result.current.generateAndSave());
+    expect(vi.mocked(services.generateReport).mock.calls[0][0].records[0]).toEqual(first());
+    expect(next).toHaveBeenCalledTimes(draws);
+    act(() => result.current.changeStartingDateTime(base, 'specified'));
+    expect(first()).toMatchObject({ dateTime: base, timeAnchor: 'specified-start' });
+    act(() => result.current.changeStartingDateTime('07-07-2026 09:10:27 AM'));
+    expect(first()?.dateTime).toBe('07-07-2026 09:10:27 AM');
+    await act(async () => result.current.generateAndSave());
+    expect(vi.mocked(services.generateReport).mock.calls[1][0].records[0]).toEqual(first());
+    expect(next).toHaveBeenCalledTimes(draws);
+    act(() => result.current.changeStartingDateTime('07-07-2026 09:10:27 AM', 'random'));
+    expect(first()?.dateTime).toBe('07-07-2026 09:26:57 AM');
+    const revision = result.current.model.revision;
+    act(() => result.current.changeStartingDateTime('07-07-2026 09:10:27 AM', 'random'));
+    act(() => result.current.changeStartingDateTime('31-02-2026 09:10:27 AM', 'specified'));
+    expect(result.current.model.revision).toBe(revision);
+    expect(first()?.timeAnchor).toBe('random-start');
+    expect(next).toHaveBeenCalledTimes(draws + 2);
+  });
+
+  it('keeps sampled and hand-set lengths across time changes, rerenders and export', async () => {
+    const data: ImportExcelResult = {
+      ...importResult,
+      rows: [74, 75].map((length, index) => ({
+        ...importResult.rows[0], cableNumber: String(index + 1), length, dateTime: null,
+      })),
+      metadata: {
+        ...importResult.metadata,
+        templateProject: { site: 'LAB-001', cableType: 'LC' },
+      },
+    };
+    const services = makeServices({ importExcel: vi.fn(async () => data) });
+    const draws = [0.5, 0, 0.1, 0.2, 0.99999, 0.1, 0.2];
+    const next = vi.fn(() => draws.shift() ?? 0.75);
+    const { result, rerender } = renderHook(() => useReportWorkflow({
+      services, initialSelection: { file: makeFile(), startingDateTime: '07-07-2026 09:00:00 AM' },
+      idFactory: (_, index) => String(index), random: { next },
+    }), { wrapper });
+    const lengths = () => result.current.model.recoverableDraft?.records.map(r => r.length);
+    await act(async () => result.current.importSelected());
+    expect(lengths()).toEqual([71.8, 77.2]);
+    act(() => result.current.changeStartingDateTime('07-07-2026 09:00:00 AM', 'random'));
+    expect(lengths()).toEqual([71.8, 77.2]);
+    act(() => result.current.updateRecordLength('0', 69.9));
+    act(() => result.current.applyBulkLength(new Set(['1']), 74, 'jitter'));
+    expect(lengths()).toEqual([69.9, 75.1]);
+    act(() => result.current.changeStartingDateTime('07-07-2026 10:11:12 AM', 'specified'));
+    expect(result.current.model.recoverableDraft?.records[0].dateTime).toBe('07-07-2026 10:11:12 AM');
+    const before = next.mock.calls.length;
+    rerender();
+    await act(async () => result.current.generateAndSave());
+    expect(next).toHaveBeenCalledTimes(before);
+    expect(lengths()).toEqual([69.9, 75.1]);
+    const sent = vi.mocked(services.generateReport).mock.calls[0][0];
+    expect(sent.records.map(r => r.length)).toEqual(lengths());
+    expect(data.rows.map(row => row.length)).toEqual([74, 75]);
+  });
+
+  it('respects explicit template starts and keeps source times on mode changes', async () => {
+    const startingDateTime = '07-07-2026 10:02:13 AM';
+    const data: ImportExcelResult = {
+      rows: [{ ...importResult.rows[0], dateTime: null }, importResult.rows[0]],
+      metadata: {
+        ...importResult.metadata,
+        templateProject: { site: 'LAB-001', cableType: 'Cat 5e', startingDateTime },
+      },
+    };
+    const services = makeServices({ importExcel: vi.fn(async () => data) });
+    const { result } = renderHook(() => useReportWorkflow({
+      services, initialSelection: { file: makeFile() }, random: { next: () => 0 },
+      idFactory: (_, index) => String(index),
+    }), { wrapper });
+    await act(async () => result.current.importSelected());
+    expect(result.current.selection.firstTimeMode).toBe('specified');
+    const records = () => result.current.model.recoverableDraft?.records;
+    expect(records()?.[0]).toMatchObject({ dateTime: startingDateTime, timeAnchor: 'specified-start' });
+    act(() => result.current.changeStartingDateTime(startingDateTime, 'random'));
+    expect(records()?.[0]).toMatchObject({ dateTime: '07-07-2026 10:03:13 AM', timeAnchor: 'random-start' });
+    expect(records()?.[1]).toMatchObject({ dateTime: importResult.rows[0].dateTime, timeSource: 'imported' });
+  });
+
   it('aborts before selection transition and ignores a signal-blind stale import', async () => {
     const pending = deferred<ImportExcelResult>();
     let signal: AbortSignal | undefined;
@@ -597,7 +702,7 @@ describe('generate and save ownership', () => {
     expect(savePdf).not.toHaveBeenCalled();
   });
 
-  it('preserves imported timestamps on startingDateTime change and supports explicit full resequence', async () => {
+  it('only reschedules generated times and keeps manual and source times on export', async () => {
     const mixedImport: ImportExcelResult = {
       rows: [
         {
@@ -649,12 +754,17 @@ describe('generate and save ownership', () => {
         ['10-07-2026 10:30:15 AM', 'generated'],
       ]);
 
-    act(() => result.current.resequenceAllDateTimes());
+    act(() => result.current.updateRecordDateTime('record-2', '10-07-2026 11:15:12 AM'));
+    act(() => result.current.changeStartingDateTime('13-07-2026 09:00:00 AM', 'random'));
+    act(() => result.current.changeStartingDateTime('14-07-2026 09:00:20 AM', 'specified'));
     expect(result.current.model.recoverableDraft?.records.map(r => [r.dateTime, r.timeSource]))
       .toEqual([
-        ['10-07-2026 10:30:15 AM', 'generated'],
-        ['10-07-2026 10:31:05 AM', 'generated'],
+        ['08-07-2026 02:15:30 PM', 'imported'],
+        ['10-07-2026 11:15:12 AM', 'imported'],
       ]);
+    await act(async () => result.current.generateAndSave());
+    expect(vi.mocked(services.generateReport).mock.calls[0][0].records)
+      .toEqual(result.current.model.recoverableDraft?.records);
   });
 
   it('commits label edits and pending deletes atomically in one revision', async () => {
